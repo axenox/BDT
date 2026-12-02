@@ -300,12 +300,17 @@ class ConsoleAllowListTest extends TestCase
     }
 
     /**
-     * Each model copy of an allow-list must equal its PHP definition.
+     * Each model copy of an allow-list must contain exactly the patterns of its PHP definition.
      *
      * A model file cannot reference a PHP constant, so it carries a copy; a hand-edited constant that was not
      * copied would leave a console or the queue on the OLD patterns - refusing legitimate commands, or
      * accepting what the PHP side forbids. This compares each copy with its method; it does not freeze the
      * model.
+     *
+     * WHY THE ORDER IS IGNORED: core allows a command as soon as ANY pattern matches, so the order of the list
+     * has no meaning. Editing a queue or console in the UI re-exports the model with the patterns in the order
+     * they were entered there; failing on that would be a false alarm. A missing, extra, stale or duplicated
+     * pattern still fails, because sorting keeps every entry.
      */
     #[DataProvider('modelCopies')]
     public function testTheModelCopyOfTheAllowListEqualsThePolicy(string $location, array $expected): void
@@ -316,11 +321,13 @@ class ConsoleAllowListTest extends TestCase
             'queue' => $this->behatTasksQueueConfig()['allowed_commands'] ?? null,
         };
 
-        $this->assertSame(
-            $expected,
-            $actual,
-            'Update allowed_commands of the ' . $location . ' from ConsoleCommandPolicy and re-export the model.'
-        );
+        $message = 'Update allowed_commands of the ' . $location . ' from ConsoleCommandPolicy and re-export the model.';
+        $this->assertIsArray($actual, $message);
+
+        sort($expected, SORT_STRING);
+        sort($actual, SORT_STRING);
+
+        $this->assertSame($expected, $actual, $message);
     }
 
     /**
