@@ -273,8 +273,9 @@ The generated lane config imports the base `behat.yml` and only adds the per-lan
 Both RunTest and RunParallel use `Behat\Common\GeneratedBehatConfig` to build extension settings and
 serialize the config with `Yaml::dump()`. Browser overrides have one implementation; the header is
 supplied by the caller. The browser part comes from the browser manager as a `BrowserConfigFragment`
-(Mink `api_url`, optional `base_url`, the `browser` node); `GeneratedBehatConfig` only places it and
-knows no manager class. For a local browser the fragment is built by `LocalChromeManager`'s private
+(the finished Mink `sessions` entry, optional `base_url`, the `browser` node); `GeneratedBehatConfig` only
+places it and knows no manager class and no driver layout. Both Chrome managers build the Mink session entry
+with `ChromeMinkSessionTrait`'s private `buildMinkSessions()`. For a local browser the fragment is built by `LocalChromeManager`'s private
 `buildConfigFragment($port, $userDataDirRelative)` - the interactive session lease and the lane set (which
 receives it as a closure from `openLaneSet()`) both use it. Lane ports and lane profile paths come from the
 lane set (`LocalChromeLaneSet`); RunParallel only reads `$laneLease->getConfigFragment()`. Do not assemble YAML or

@@ -48,14 +48,14 @@ Assert::fail($message, $exception);
 This also applies when turning a failed TestResult into an assertion: preserve
 `$result->getException()` instead of only copying its message.
 
-The assertion itself and all outer wrappers, including an outer ChromeHangException,
+The assertion itself and all outer wrappers, including an outer BrowserHangException,
 are ignored. An assertion with no underlying cause never requests recovery, even
 when its message contains "WebSocket". A genuine transport cause below it still does.
 
 Connection detection recognizes WebSocket exception types and transport keywords in
-the eligible segment. Recovery additionally recognizes ChromeHangException anywhere
+the eligible segment. Recovery additionally recognizes BrowserHangException anywhere
 in that segment. Without an assertion, the eligible segment is the whole chain.
-This intentionally broadens recovery: a wrapped ChromeHangException without any
+This intentionally broadens recovery: a wrapped BrowserHangException without any
 assertion now requests recovery too, but its type alone is not a connection error.
 
 ## Regression safeguards
@@ -64,6 +64,6 @@ assertion now requests recovery too, but its type alone is not a connection erro
 - The Registry-independence test starts a separate PHP process that loads only the
   Composer autoloader; running this check inside PHPUnit would initialize the Registry
   and conceal the original regression.
-- Detector tests cover assertion precedence and recovery-only Chrome hangs.
+- Detector tests cover assertion precedence and recovery-only browser hangs.
 - The architecture test scans all package PHP files except `Tests/PHPUnit` and nested
   `vendor` directories, preventing PHPUnit assertions from re-entering runtime code.

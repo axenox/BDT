@@ -4,6 +4,12 @@
 
 Big points
 
+- Browser recovery is no longer named after Chrome: the Behat output and the log say `[Browser recovery]`
+  (before: `[Chrome recovery]`) and name the browser through its manager, e.g. `The browser was lost
+  (local Chrome, headless, port 9222) - restarting it ...`. Anything that searches logs for the old prefix
+  must look for `[Browser recovery]`.
+- The startup banner of each Behat process says `Browser:` instead of `Chrome:`. The browser tab in error
+  details shows the name of the selected browser definition instead of always "Chrome".
 - The web consoles and the scheduled test queue `BEHAT_TASKS` only run the BDT's own commands. Each
   accepted command is checked as a whole against a fixed list, so nothing can be appended to it.
 - The scheduled test task runs `vendor\bin\action axenox.BDT:Behat init` before RunParallel, so every
@@ -49,6 +55,12 @@ Big points
   `BDT lane config sweep: Removed abandoned lane config ...`).
 
 BREAKING changes
+
+- **The column `bdt_run_feature.chrome_info` is renamed to `browser_info`** (attribute `browser_info`, tab
+  "Browser Info"). A migration renames it; existing run data is kept. Custom views, reports or apps that
+  read `chrome_info` or the attribute `run_feature__chrome_info` must use the new name.
+- **`ChromeHangException` is renamed to `BrowserHangException`.** Code that throws or catches it must use the
+  new class name; there is no alias. Regenerate the autoloader (`php composer.phar dump-autoload`).
 
 - **RunTest / RunParallel options `--chrome_path`, `--chrome_endpoint` and `--base_url` were removed.**
   A browser is now a named definition in `BROWSER.DEFINITIONS` and is selected with `--browser=<name>`,
