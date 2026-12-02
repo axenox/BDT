@@ -20,6 +20,8 @@ Each entry has four parts:
 | A run stops with `Unknown browser "..."` or `Named browsers (--browser) are not available ...` | [Choosing a browser with --browser](#choosing-a-browser-with---browser) |
 | RunTest / RunParallel stops with `The "--chrome_endpoint" option does not exist.` (or `--chrome_path`, `--base_url`) | ["The --chrome_endpoint option does not exist" (or --chrome_path, --base_url)](#the---chrome_endpoint-option-does-not-exist-or---chrome_path---base_url) |
 | RunTest killed after 1800 s although `PARALLEL.WORKER_TIMEOUT_SECONDS` is `0` (meant: disabled) | [PARALLEL.WORKER_TIMEOUT_SECONDS = 0 meant two different things](#parallelworker_timeout_seconds--0-meant-two-different-things) |
+| A run log says `Value taken from the legacy key PARALLEL....`, or you look for `PARALLEL.BEHAT_CONFIG` / RunTest's timeout key | [RUN.BEHAT_CONFIG and RUN_TEST.TIMEOUT_SECONDS replace shared PARALLEL.* keys](#runbehat_config-and-run_testtimeout_seconds-replace-shared-parallel-keys) |
+| RunTest / RunParallel stops at once with `App config <key> must be a number of seconds ...` or `PARALLEL.MAX_WORKERS must be >= 1` | [Broken timeout or worker settings are refused before the run starts](#broken-timeout-or-worker-settings-are-refused-before-the-run-starts) |
 | A RunParallel started with `--tags=" "` (blank) ran unfiltered or only by `--feature`/`--suite` | [RunParallel accepted a blank --tags and then dropped it](#runparallel-accepted-a-blank---tags-and-then-dropped-it) |
 | Rerun from the Test Runs console answers "Command not allowed!" | [Consoles and the test queue only accept the BDT's own commands](#consoles-and-the-test-queue-only-accept-the-bdts-own-commands) |
 | After a RunTest or a parallel run was killed, every new RunTest gets a higher port (`Allocated port 9203 ...` instead of 9201) for hours; `chrome.exe` processes of old runs keep running | [A killed run's browser blocked its port for hours](#a-killed-runs-browser-blocked-its-port-for-hours) |
@@ -27,6 +29,7 @@ Each entry has four parts:
 | Two parallel runs started close together: features of one run show up under the other run, or a lane uses the other run's browser port | [Two parallel runs shared their lane configs](#two-parallel-runs-shared-their-lane-configs) |
 | A long parallel run loses its browsers when another run starts (`Reaped abandoned Chrome PID ...` in the other run's log) | [The startup sweep reaped the browser of a long run](#the-startup-sweep-reaped-the-browser-of-a-long-run) |
 | The nightly scheduled run fails at once with `Command "vendor/bin/action axenox.BDT:Behat init" not allowed in CLI queue "axenox.BDT.BEHAT_TASKS"!` | [The scheduled task's "Behat init" was refused by the test queue](#the-scheduled-tasks-behat-init-was-refused-by-the-test-queue) |
+| RunParallel stops at once with `Required configuration key "PARALLEL.MAX_WORKERS" not found!` | [RunParallel stopped because PARALLEL.MAX_WORKERS was not configured](#runparallel-stopped-because-parallelmax_workers-was-not-configured) |
 | A run is refused at start with "cannot be re-run from the Test Runs console" | [Consoles and the test queue only accept the BDT's own commands](#consoles-and-the-test-queue-only-accept-the-bdts-own-commands) |
 | "No feature/scenario matched the requested scope/tags - nothing was run." | [An empty scope reported success](#an-empty-scope-reported-success) |
 | Rerun starts `--tags="A&amp;&amp;B"` and ends as "no feature files matched ... Nothing to run" | [Rerun button sends HTML-encoded values](#rerun-button-sends-html-encoded-values) |
@@ -74,6 +77,8 @@ Each entry has four parts:
 **How to recognize it again.** A RunTest run log whose configuration block says `Timeout: 1800 s` while
 the app config holds `0` can no longer happen; if a timeout ever differs between a RunTest and a RunParallel
 run on the same config, look for a second reader of the key that bypasses `BdtConfig::resolveWorkerTimeout()`.
+(Since then RunTest has its own key, `RUN_TEST.TIMEOUT_SECONDS`; see
+[RUN.BEHAT_CONFIG and RUN_TEST.TIMEOUT_SECONDS replace shared PARALLEL.* keys](#runbehat_config-and-run_testtimeout_seconds-replace-shared-parallel-keys).)
 
 ---
 
@@ -112,7 +117,7 @@ with "Provide at least one of --tags, --feature or --suite".
 
 **Fix**
 - Run `vendor/bin/action axenox.BDT:Behat init` before RunParallel / RunTest: as its own scheduler step ahead of the run, as the console start command, or in the agent's setup. Run it again after every deployment or URL change so `base_url` is current.
-- The actions only read the existing root `behat.yml` (or `--behat_config` / `PARALLEL.BEHAT_CONFIG`, which must also be in the installation root) and resolve it before any port, run row or Chrome work, so a missing file fails loudly and leaves nothing behind.
+- The actions only read the existing root `behat.yml` (or `--behat_config` / `RUN.BEHAT_CONFIG` / legacy `PARALLEL.BEHAT_CONFIG`, which must also be in the installation root) and resolve it before any port, run row or Chrome work, so a missing file fails loudly and leaves nothing behind.
 
 **How to recognize it again.** `behat_config is not a file` with the init hint = init was not run. A run that starts but logs in against the wrong URL = init was not re-run after the URL changed (compare `base_url` in the root `behat.yml` with the workbench URL).
 
@@ -1061,3 +1066,118 @@ before.
 
 **How to recognize it:** the `Removed abandoned profile dir` lines name folders `<run_uid>_lane<N>`; compare
 the run UID with the runs that were active at that time on the Test Runs page.
+
+## RunParallel stopped because PARALLEL.MAX_WORKERS was not configured
+
+**Symptom:** A parallel run stopped at once, before any lane started, with
+`Required configuration key "PARALLEL.MAX_WORKERS" not found!`. This happens on an installation whose
+configuration does not contain this key (for example a configuration layer that replaced the app config
+without listing every key).
+
+**Cause:** RunParallel read the maximum number of workers directly and did not check first whether the key
+exists. A missing key is an error in the configuration reader, so the whole run stopped instead of using a
+sensible default.
+
+**What the code does now:** a missing `PARALLEL.MAX_WORKERS` means 4 workers - the same value the app ships
+in `Config/axenox.BDT.config.json`. This follows the same rule as `PARALLEL.WORKER_TIMEOUT_SECONDS`:
+missing = default; both are read in one place (`BdtConfig::resolveMaxWorkers()` and
+`BdtConfig::resolveWorkerTimeout()`). A value that is present but smaller than 1 is still refused with
+`PARALLEL.MAX_WORKERS must be >= 1, got ...`, because that is a real configuration mistake.
+
+**How to recognize it:** the startup banner shows up to 4 workers although nobody configured
+`PARALLEL.MAX_WORKERS`. If a run is limited to fewer lanes than expected, check whether the key is missing
+before looking elsewhere.
+
+---
+
+## RUN.BEHAT_CONFIG and RUN_TEST.TIMEOUT_SECONDS replace shared PARALLEL.* keys
+
+**Symptom:** nothing broke - this is a rename. Two app-config keys with `PARALLEL.` in their names were
+also read by the interactive RunTest action, which made them misleading and, for the timeout, impossible to
+set right:
+
+- `PARALLEL.BEHAT_CONFIG` (the base `behat.yml` when `--behat_config` is not given) applied to RunTest as
+  well, although it has nothing to do with parallel runs.
+- `PARALLEL.WORKER_TIMEOUT_SECONDS` meant "how long ONE feature may take" in RunParallel but "how long the
+  WHOLE run may take" in RunTest. A value that suits one feature is usually too short for an interactive
+  selection of many features, and a value that suits the selection lets a hung feature block a lane for
+  far too long. One key could not be tuned for both.
+
+**Cause:** both actions read the same key for two different purposes.
+
+**What was changed:**
+- New key `RUN.BEHAT_CONFIG`, read by RunTest and RunParallel. Order: `RUN.BEHAT_CONFIG` set in the
+  installation or user config -> the old `PARALLEL.BEHAT_CONFIG` set there -> either key in the shipped
+  config -> the installation-root `behat.yml` - exactly as before for every existing installation. Neither key
+  is shipped with the app today; the "set by an operator" rule makes sure that shipping `RUN.BEHAT_CONFIG` one
+  day cannot silently override an operator's `PARALLEL.BEHAT_CONFIG`. A value that is not a text (e.g. a JSON
+  object) is refused with `App config <key> must be a file name (string) ...`; before, it became the file name
+  `Array`.
+- New key `RUN_TEST.TIMEOUT_SECONDS` for RunTest's whole-run limit, shipped with 7200 s (the value RunTest
+  effectively used before). `PARALLEL.WORKER_TIMEOUT_SECONDS` now applies to RunParallel only (per feature).
+  For both keys: a positive value is seconds, `0` or a negative value switches the limit off.
+- Old installations keep their config files, so RunTest decides in this order: `RUN_TEST.TIMEOUT_SECONDS`
+  if an operator set it (installation or user config) -> `PARALLEL.WORKER_TIMEOUT_SECONDS` if an operator
+  set it -> the shipped `RUN_TEST.TIMEOUT_SECONDS`. Only operator settings count in the first two steps:
+  because the new key is shipped, it is always "present", and a simple presence check would have silently
+  given a timeout back to an installation that had set `PARALLEL.WORKER_TIMEOUT_SECONDS = 0` on purpose.
+- A timeout value that is not a number (e.g. the typo `72OO` with a letter O) is refused with `App config
+  <key> must be a number of seconds ...` for every timeout key. Before, it was read as `0`, which means "no
+  limit", so a typo silently removed the limit. See
+  [Broken timeout or worker settings are refused before the run starts](#broken-timeout-or-worker-settings-are-refused-before-the-run-starts).
+- RunTest's timeout error (`Interactive Behat run timed out after ... s. Adjust <key> ...`) names the key the
+  limit actually came from, the old key included.
+
+**What operators must do:** nothing is required - every existing setting keeps working. The new keys are
+preferred: move a RunTest-specific timeout to `RUN_TEST.TIMEOUT_SECONDS` and a base config to
+`RUN.BEHAT_CONFIG`. Note that once `RUN_TEST.TIMEOUT_SECONDS` is set, RunTest ignores
+`PARALLEL.WORKER_TIMEOUT_SECONDS`. The fallback to the old keys is temporary: it will be removed once every
+installation sets the new keys through the deployer config.
+
+**How to recognize it:** a run log that contains `Value taken from the legacy key <old key> - set <new key>
+instead; ...` comes from an installation that still uses an old key: `PARALLEL.BEHAT_CONFIG` (RunTest and
+RunParallel) or `PARALLEL.WORKER_TIMEOUT_SECONDS` (RunTest only). The line is written right after the run
+record is created, so it is there even when the run fails later. It does not appear when `--behat_config` was
+given, because the base-config setting is then not used. The `Timeout:` line of a RunTest run log names the
+key that switched the limit off (`disabled (<key> <= 0)`). If RunTest's limit ever changes after an update
+although nobody touched its setting, check whether something reads `RUN_TEST.TIMEOUT_SECONDS` without
+`BdtConfig::resolveRunTestTimeout()`.
+
+---
+
+## Broken timeout or worker settings are refused before the run starts
+
+**Symptom (before the fix):** a mistyped setting did one of two things, both hard to notice:
+
+- RunParallel's idle timeout `PARALLEL.WORKER_IDLE_TIMEOUT_SECONDS` with a typo (e.g. `6OO` with letters O)
+  was silently read as `0`, which means "no idle limit". A hung lane was then no longer stopped after 10
+  minutes of silence; only the much longer total limit (or the end of the whole run) stopped it. The other
+  timeout keys had already been fixed to refuse such values.
+- When a setting WAS refused (a broken timeout, or `PARALLEL.MAX_WORKERS` below 1), the run had already
+  started: RunTest had taken a test user and a browser port and created a run record; RunParallel had created
+  a run record and reserved browser lanes. The run then failed and had to be closed as failed, and the
+  operator saw a failed run in the Test Runs list instead of a plain "your setting is wrong".
+
+**Cause:** each setting was read at the point where it was first needed - RunTest's timeout just before Behat
+started, RunParallel's timeouts when the lanes started, `PARALLEL.MAX_WORKERS` when the number of lanes was
+decided. All of these are AFTER the reservations. The idle timeout also had its own private reader in
+RunParallel that converted any text to a number without checking it.
+
+**What was changed:**
+- All settings a run needs are now read and checked at the very start, together with the base `behat.yml`:
+  for RunTest the base-config setting and `RUN_TEST.TIMEOUT_SECONDS`; for RunParallel the base-config
+  setting, `PARALLEL.WORKER_TIMEOUT_SECONDS`, `PARALLEL.WORKER_IDLE_TIMEOUT_SECONDS` and
+  `PARALLEL.MAX_WORKERS`. A broken value stops the run with an error naming the key, before any test user,
+  port, browser, lane or run record exists - nothing has to be cleaned up. The checked values are then used
+  for the rest of the run; nothing reads the settings a second time.
+- `PARALLEL.WORKER_IDLE_TIMEOUT_SECONDS` follows the same rule as the other timeouts (read by
+  `BdtConfig::resolveWorkerIdleTimeout()`): missing = 600 s, a positive number = that many seconds, `0` or a
+  negative number = no idle limit, anything else (text, empty, `null`, `true`/`false`) is refused.
+
+**What operators must do:** nothing, unless a setting is broken - then the run tells you which key to fix.
+
+**How to recognize it:** a RunTest or RunParallel that stops immediately with `App config <key> must be a
+number of seconds (0 or negative = no limit), got "..."` or `PARALLEL.MAX_WORKERS must be >= 1, got ...`, with
+no `Run UID:` line and no new entry on the Test Runs page. Fix the named key in the installation (or user)
+config. If such an error ever appears AFTER a `Run UID:` line, some code reads the setting again later instead
+of using the value checked at the start.

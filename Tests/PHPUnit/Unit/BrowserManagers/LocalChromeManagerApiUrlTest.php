@@ -2,6 +2,7 @@
 namespace axenox\BDT\Tests\PHPUnit\Unit\BrowserManagers;
 
 use axenox\BDT\Behat\BrowserManagers\LocalChromeManager;
+use axenox\BDT\Behat\Common\BdtConfig;
 use exface\Core\CommonLogic\UxonObject;
 use exface\Core\Interfaces\WorkbenchInterface;
 use PHPUnit\Framework\TestCase;
@@ -41,12 +42,36 @@ class LocalChromeManagerApiUrlTest extends TestCase
         $this->assertSame(LocalChromeManager::buildApiUrl(9222), $manager->getApiUrl());
     }
 
+    /**
+     * The defaults must be disjoint (inclusive endpoints) and match the shipped config - the interactive
+     * default once ended at 9251 and shared that port with the scheduled band.
+     */
     public function testPortBandsFallBackToTheDocumentedDefaults(): void
     {
         $manager = $this->local(['executable' => 'chrome.exe']);
 
-        $this->assertSame('9201-9251', $manager->getPortBandInteractive());
+        $this->assertSame('9201-9250', $manager->getPortBandInteractive());
         $this->assertSame('9251-9300', $manager->getPortBandScheduled());
+    }
+
+    /**
+     * The code defaults must equal what Config/axenox.BDT.config.json ships.
+     *
+     * WHY: the interactive band default once ended at 9251 while the shipped config ended at 9250, so an
+     * installation without the setting got a band that overlapped the scheduled one. Nothing noticed the drift
+     * because the defaults and the shipped config were only kept in step by hand. The band defaults are private
+     * constants, so they are read through the getters of an unconfigured manager, which return exactly them.
+     */
+    public function testCodeDefaultsMatchTheShippedConfig(): void
+    {
+        $path = dirname(__DIR__, 4) . DIRECTORY_SEPARATOR . 'Config' . DIRECTORY_SEPARATOR . 'axenox.BDT.config.json';
+        $shipped = json_decode((string) file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
+        $localChrome = $shipped['BROWSER.DEFINITIONS']['local-chrome']['config'];
+        $manager = $this->local(['executable' => 'chrome.exe']);
+
+        $this->assertSame(BdtConfig::DEFAULT_MAX_WORKERS, $shipped[BdtConfig::PARALLEL_MAX_WORKERS]);
+        $this->assertSame($localChrome['port_band_interactive'], $manager->getPortBandInteractive());
+        $this->assertSame($localChrome['port_band_scheduled'], $manager->getPortBandScheduled());
     }
 
     public function testConfiguredPortBandsAreReturned(): void

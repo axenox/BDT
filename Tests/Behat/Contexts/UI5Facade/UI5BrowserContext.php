@@ -190,6 +190,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
      * next step with the real reason - without guarding a list of steps and without throwing from a hook.
      */
     private ?string $unrestorableStateReason = null;
+    private float $stepStartTime;
 
     /**
      * Initializes and starts the workbench for the test environment.

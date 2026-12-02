@@ -158,6 +158,17 @@ class LinuxProcessHost implements ProcessHostInterface
     /**
      * Terminates the launched session group, falling back to the process if its group is unavailable.
      *
+     * WHY ONLY WHEN THE PID LEADS ITS GROUP: Chrome started via launchDetached() (setsid) is its own group
+     * leader, so killing its group takes the whole browser tree. killTree() is also called for pids BDT
+     * did not launch itself, though; if such a pid is not a group leader, its group belongs to somebody
+     * else (possibly the PHP or queue process) and must not be killed. Then only the pid itself is killed.
+     *
+     * ACCEPTED LIMIT FOR NON-LEADERS: pids found by scanning (ChromeProfileReaperTrait,
+     * LocalChromeLeftoverReclaimer) may not lead their group, so their child processes are no longer killed
+     * explicitly. That is accepted: Chrome's child processes are expected to exit with the browser process
+     * (an assumption - not yet verified on Linux), and killing a foreign process group is the far worse risk.
+     * Child processes are deliberately not hunted down here.
+     *
      * @inheritDoc
      * @see ProcessHostInterface::killTree()
      */
@@ -168,15 +179,29 @@ class LinuxProcessHost implements ProcessHostInterface
             $pgid = $stat === false ? null : self::parseProcessGroupId($stat);
             $output = [];
             $exitCode = 1;
-            if ($pgid !== null) {
-                exec('kill -9 -- -' . $pgid . ' 2>/dev/null', $output, $exitCode);
-            } else {
-                exec('kill -9 ' . $pid . ' 2>/dev/null', $output, $exitCode);
-            }
+            exec(self::buildKillCommand($pid, $pgid), $output, $exitCode);
             $this->lastCommandExitCode = $exitCode;
         } catch (\Throwable $e) {
             // Cleanup is best-effort; failure to inspect or signal a vanished process must not escape.
         }
+    }
+
+    /**
+     * Builds the kill command for killTree(): the whole group only if the pid is its leader, else the pid alone.
+     *
+     * WHY SEPARATE AND STATIC: the group-vs-pid decision is what protects foreign process groups (see
+     * killTree()); keeping it pure makes both branches unit-testable without starting real processes.
+     *
+     * @param int      $pid  Process to terminate
+     * @param int|null $pgid Its process group ID, or NULL if it could not be read
+     * @return string Shell command
+     */
+    public static function buildKillCommand(int $pid, ?int $pgid): string
+    {
+        if ($pgid !== null && $pgid === $pid) {
+            return 'kill -9 -- -' . $pgid . ' 2>/dev/null';
+        }
+        return 'kill -9 ' . $pid . ' 2>/dev/null';
     }
 
     /**

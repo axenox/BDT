@@ -4,6 +4,7 @@ namespace axenox\BDT\Actions;
 use axenox\BDT\BDTApp;
 use axenox\BDT\Behat\Common\BdtConfig;
 use axenox\BDT\Behat\Common\BehatCommandBuilder;
+use axenox\BDT\Behat\Common\ConfigSetting;
 use axenox\BDT\Behat\Common\GeneratedBehatConfig;
 use axenox\BDT\Behat\Common\LaneNaming;
 use axenox\BDT\Behat\Common\ProcessOutputDrain;
@@ -149,6 +150,11 @@ class RunTest extends AbstractActionDeferred implements iCanBeCalledFromCLI
      * uses legacy keys, is refused at handle() time like every other input mistake, before anything is
      * streamed or persisted. The deferred phase resolves the same name again from the same configuration.
      *
+     * WHY EVERY APP-CONFIG VALUE IS RESOLVED HERE: the timeout used to be read at step 7 of runInteractive(),
+     * after the test-user slot, the run row and the browser session were reserved, so a typo in the key opened
+     * a run and started a browser before it failed. Resolved here, a broken value is refused (ConfigException)
+     * while nothing exists yet; the resolved values are handed on and never read again.
+     *
      * @return mixed[] arguments for performDeferred()
      * @throws RunConstraintException if the request cannot be run as asked (see performImmediately())
      */
@@ -174,7 +180,17 @@ class RunTest extends AbstractActionDeferred implements iCanBeCalledFromCLI
         // BROWSER.DEFINITIONS and the legacy ones), so there is one reader.
         $cwd = $this->getWorkbench()->getInstallationPath();
         $scope = new RunScope($this->getWorkbench());
-        $behatConfig = $scope->resolveBehatConfig(RunOptions::read($task, RunOptions::BEHAT_CONFIG), $cwd);
+        // Every app-config value the run needs is resolved HERE, next to the base config and before the
+        // test-user slot, the run row or the browser session exist: a typo in a key (e.g. a non-numeric
+        // timeout) then stops the run with nothing to clean up. The timeout used to be read at step 7, after
+        // all of that was reserved. The values travel on to the deferred phase with their source keys, so
+        // they are never read twice and the run log can name a legacy key that supplied one.
+        // The base-config setting is resolved even when --behat_config is given, so a broken key is reported
+        // on every run instead of only on the runs that happen to rely on it.
+        $explicitBehatConfig = RunOptions::read($task, RunOptions::BEHAT_CONFIG);
+        $baseConfigSetting = BdtConfig::resolveBehatConfigSetting($this->getWorkbench());
+        $timeoutSetting = BdtConfig::resolveRunTestTimeout($this->getWorkbench());
+        $behatConfig = $scope->resolveBehatConfig($explicitBehatConfig, $cwd, $baseConfigSetting);
         if ($browserName !== null) {
             // Called only for its refusal of an unknown or unusable --browser; the class is not needed yet.
             BrowserManagerFactory::resolveClass($this->getWorkbench(), null, null, $browserName);
@@ -207,8 +223,19 @@ class RunTest extends AbstractActionDeferred implements iCanBeCalledFromCLI
 
         // These become the positional arguments of performDeferred() - order MUST match its
         // signature. The deferred generator only starts when the facade drains the result, so the
-        // port/config/run work is still lazy; we merely resolved its inputs eagerly.
-        return [$cwd, $behatConfig, $suite, $tags, $feature, $browserName];
+        // port/config/run work is still lazy; we merely resolved its inputs eagerly. The base-config setting
+        // is handed on only when the run actually used it (no --behat_config), so a legacy hint is never
+        // written for a key the run ignored.
+        return [
+            $cwd,
+            $behatConfig,
+            $suite,
+            $tags,
+            $feature,
+            $browserName,
+            $timeoutSetting,
+            $explicitBehatConfig === null ? $baseConfigSetting : null
+        ];
     }
 
     /**
@@ -228,6 +255,8 @@ class RunTest extends AbstractActionDeferred implements iCanBeCalledFromCLI
      *
      * {@inheritDoc}
      * @see AbstractActionDeferred::performDeferred()
+     * @param ConfigSetting|null $timeoutSetting    RunTest's whole-run ceiling, resolved in performImmediately()
+     * @param ConfigSetting|null $baseConfigSetting App-config base config, only when the run used it
      */
     protected function performDeferred(
         string $cwd = '',
@@ -235,13 +264,15 @@ class RunTest extends AbstractActionDeferred implements iCanBeCalledFromCLI
         string $suite = '',
         string $tags = '',
         string $feature = '',
-        ?string $browserName = null
+        ?string $browserName = null,
+        ?ConfigSetting $timeoutSetting = null,
+        ?ConfigSetting $baseConfigSetting = null
     ): \Generator {
         try {
             if ($this->deferredConstraint !== null) {
                 throw $this->deferredConstraint;
             }
-            yield from $this->runInteractive($cwd, $behatConfig, $suite, $tags, $feature, $browserName);
+            yield from $this->runInteractive($cwd, $behatConfig, $suite, $tags, $feature, $browserName, $timeoutSetting, $baseConfigSetting);
         } catch (\Throwable $e) {
             // Not a suppression: anything that is not a constraint, and every constraint on the command
             // line, is re-thrown unchanged by the presenter.
@@ -261,11 +292,13 @@ class RunTest extends AbstractActionDeferred implements iCanBeCalledFromCLI
      * rewrite the root behat.yml while other Behat processes may be reading it.
      *
      * ORDER (each step depends on the previous one):
-     *  1. resolve the scope against the existing behat.yml - the base config itself was already resolved
-     *     in performImmediately(); a feature outside --suite is refused BEFORE any row exists;
+     *  1. resolve the scope against the existing behat.yml - the base config and every app-config value of
+     *     the run (base-config setting, timeout) were already resolved in performImmediately(), so a broken
+     *     value never gets this far; a feature outside --suite is refused BEFORE any row exists;
      *  2. reserve this run's test-user slot (all slots taken fails here) and create the run row
      *     (describeInvocation() is recorded as behat_command);
-     *  3. yield "Run UID: <uid>" immediately, so even a run that dies later can be found in the DB;
+     *  3. yield "Run UID: <uid>" immediately, so even a run that dies later can be found in the DB, and note
+     *     any legacy config key in the run log;
      *  4. write the expected counts - attach-mode Behat skips this;
      *  5. reserve the browser session (for a local browser: the port) - as late as possible, to keep the
      *     probe->bind race window small;
@@ -296,7 +329,9 @@ class RunTest extends AbstractActionDeferred implements iCanBeCalledFromCLI
      * still recorded and finalized like every failure (error_message set, so the run status is failed), and
      * performDeferred() decides how it is shown.
      *
-     * @param string|null $browserName --browser value, NULL for BROWSER.DEFAULT
+     * @param string|null        $browserName       --browser value, NULL for BROWSER.DEFAULT
+     * @param ConfigSetting      $timeoutSetting    Whole-run ceiling resolved before anything was reserved
+     * @param ConfigSetting|null $baseConfigSetting App-config base config when the run used it, else NULL
      */
     private function runInteractive(
         string $cwd,
@@ -304,7 +339,9 @@ class RunTest extends AbstractActionDeferred implements iCanBeCalledFromCLI
         string $suite,
         string $tags,
         string $feature,
-        ?string $browserName
+        ?string $browserName,
+        ConfigSetting $timeoutSetting,
+        ?ConfigSetting $baseConfigSetting
     ): \Generator {
         yield "===== BDT interactive run =====\n";
 
@@ -377,6 +414,9 @@ class RunTest extends AbstractActionDeferred implements iCanBeCalledFromCLI
             // the port reservation or the config, any of which can fail - so even a run that dies right
             // here can be found in the DB (its error is recorded under this UID). ---
             yield RunLifecycle::runUidLine($runUid) . "\n";
+            // The run log exists from open() on: report any legacy key that supplied a setting of this run
+            // right away, so the hint is there even when a later step fails.
+            $lifecycle->logLegacySettings($baseConfigSetting, $timeoutSetting);
 
             // --- Step 4: expected counts. Attach-mode Behat skips this, and the totals must exist even
             // when the child dies partway through - otherwise silent-stop detection is impossible. ---
@@ -420,8 +460,12 @@ class RunTest extends AbstractActionDeferred implements iCanBeCalledFromCLI
                 yield 'Config: ' . basename($configPath) . "\n\n";
 
                 // --- Step 7: run Behat, streaming output; classify the exit code at the end ---
-                // NULL = the ceiling is disabled (PARALLEL.WORKER_TIMEOUT_SECONDS <= 0); Symfony then never times out.
-                $timeout = BdtConfig::resolveWorkerTimeout($this->getWorkbench());
+                // The ceiling was resolved in performImmediately(), before anything was reserved. NULL = the
+                // ceiling is disabled (configured value <= 0); Symfony then never times out. The key named in
+                // messages is the one that really supplied the value (possibly the legacy key); with the
+                // built-in default no key exists yet, so the one to set is named.
+                $timeout = $timeoutSetting->getValue();
+                $timeoutKey = $timeoutSetting->getSourceKeyOr(BdtConfig::RUN_TEST_TIMEOUT_SECONDS);
                 $cmd     = BehatCommandBuilder::build($configPath, $suite, $tags, $feature);
 
                 $runLog->addLine('Configuration:', 1, 'Run summary');
@@ -431,7 +475,7 @@ class RunTest extends AbstractActionDeferred implements iCanBeCalledFromCLI
                     'Browser: ' . $coordinator->describe(),
                     'Base config: ' . basename($behatConfig),
                     'Generated config: ' . basename($configPath),
-                    'Timeout: ' . ($timeout === null ? 'disabled (' . BdtConfig::PARALLEL_WORKER_TIMEOUT_SECONDS . ' <= 0)' : $timeout . ' s')
+                    'Timeout: ' . ($timeout === null ? 'disabled (' . $timeoutKey . ' <= 0)' : $timeout . ' s')
                 ]), '', 'Run summary');
                 $runLog->addSection(self::LOG_SECTION);
 
@@ -496,7 +540,7 @@ class RunTest extends AbstractActionDeferred implements iCanBeCalledFromCLI
                 if ($timedOut) {
                     throw new RuntimeException(
                         'Interactive Behat run timed out after ' . $timeout . ' s. Adjust '
-                        . BdtConfig::PARALLEL_WORKER_TIMEOUT_SECONDS . ' if the selection legitimately needs longer.'
+                        . $timeoutKey . ' if the selection legitimately needs longer.'
                     );
                 }
             } finally {
@@ -715,7 +759,7 @@ class RunTest extends AbstractActionDeferred implements iCanBeCalledFromCLI
         return [
             (new ServiceParameter($this))
                 ->setName(RunOptions::BEHAT_CONFIG)
-                ->setDescription('Path to the base behat.yml the generated config imports; must be in the installation root. Falls back to app-config ' . RunScope::CFG_BEHAT_CONFIG . ', then to the installation-root behat.yml, when omitted. That file is written by `Behat init`, which must have been run before this action.')
+                ->setDescription('Path to the base behat.yml the generated config imports; must be in the installation root. Falls back to app-config ' . BdtConfig::RUN_BEHAT_CONFIG . ' (legacy: ' . BdtConfig::LEGACY_PARALLEL_BEHAT_CONFIG . '), then to the installation-root behat.yml, when omitted. That file is written by `Behat init`, which must have been run before this action.')
                 ->setDefaultValue(''),
             (new ServiceParameter($this))
                 ->setName(RunOptions::BROWSER)
