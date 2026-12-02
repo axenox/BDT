@@ -5,7 +5,7 @@ namespace axenox\BDT\Behat\Contexts\UI5Facade;
 use axenox\BDT\Behat\Common\ErrorManager;
 use axenox\BDT\Behat\Common\Traits\CdpConnectionDetectorTrait;
 use axenox\BDT\Exceptions\AjaxException;
-use axenox\BDT\Exceptions\ChromeHangException;
+use axenox\BDT\Exceptions\BrowserHangException;
 use axenox\BDT\Exceptions\FetchApiException;
 use axenox\BDT\Exceptions\MessagePageException;
 use axenox\BDT\Exceptions\TracerException;
@@ -28,13 +28,13 @@ use GuzzleHttp\Psr7\Response;
  *   - UI5WaitManager keeps only settle logic and simply asks the detector to
  *     assertNoErrors() once the app has settled;
  *   - the global ErrorManager stays a process-wide store/formatter/logger that
- *     never needs a live Session (Chrome restarts create new sessions, but the
+ *     never needs a live Session (browser restarts create new sessions, but the
  *     singleton store must outlive them);
  *   - all session-bound probing lives in exactly one place.
  *
  * The detector is intentionally session-bound: it must run against the live
- * Mink/Chrome session it was constructed with, and a new detector is created
- * whenever the session is (re)created after a Chrome restart.
+ * Mink session it was constructed with, and a new detector is created
+ * whenever the session is (re)created after a browser restart.
  */
 class UI5ErrorDetector
 {
@@ -44,7 +44,7 @@ class UI5ErrorDetector
      * How many times assertNoErrors() retries after a CDP connection timeout
      * before giving up for the current cycle.
      *
-     * A connection timeout here usually means Chrome is still busy with a heavy
+     * A connection timeout here usually means the browser is still busy with a heavy
      * JS render cycle rather than dead, so a bounded retry avoids reporting a
      * false failure while still surfacing a genuinely wedged browser.
      */
@@ -65,7 +65,7 @@ class UI5ErrorDetector
      * Binds the detector to the session it must probe.
      *
      * The session is injected (not created here) because its lifecycle is owned
-     * by the browser context: on a Chrome restart a fresh session is built and a
+     * by the browser context: on a browser restart a fresh session is built and a
      * fresh detector is constructed alongside it, so the detector never holds a
      * stale session reference.
      * The browser supplies its workbench so tracer housekeeping can warn without changing
@@ -108,17 +108,17 @@ class UI5ErrorDetector
      *  5. UI5 MessageManager Error/Fatal messages
      *  6. JS tracer error-level entries
      *
-     * If a CDP connection timeout occurs (Chrome still executing a heavy JS
+     * If a CDP connection timeout occurs (the browser still executing a heavy JS
      * cycle), the whole cycle is retried up to VALIDATE_RETRY_MAX times with
      * VALIDATE_RETRY_DELAY_MS between attempts. A timeout that persists past all
-     * retries means Chrome is wedged, not merely busy, so it is escalated to a
-     * ChromeHangException for the recovery path to restart Chrome rather than
+     * retries means the browser is wedged, not merely busy, so it is escalated to a
+     * BrowserHangException for the recovery path to restart the browser rather than
      * silently returning and letting a broken browser corrupt later steps.
      * Retries do not create monitor entries; the final exception is logged downstream.
      *
-     * If Chrome is unreachable (crashed between steps), the low-level socket
+     * If the browser is unreachable (crashed between steps), the low-level socket
      * throwable is detected via isCdpConnectionError() and re-thrown as a
-     * ChromeHangException so recovery can restart Chrome instead of failing the
+     * BrowserHangException so recovery can restart the browser instead of failing the
      * whole suite with an opaque socket error.
      *
      * The browser-side error buffers are reset exactly once in the finally
@@ -126,7 +126,7 @@ class UI5ErrorDetector
      * throwing probe (e.g. checkMessagePageErrors) can no longer leak stale
      * network errors into the next step's detection cycle.
      *
-     * @throws ChromeHangException If Chrome is unreachable during detection.
+     * @throws BrowserHangException If the browser is unreachable during detection.
      * @throws \Throwable          The first typed error found, otherwise.
      */
     public function assertNoErrors(): void
@@ -143,7 +143,7 @@ class UI5ErrorDetector
                     return; // all checks passed cleanly
                 } catch (\Throwable $e) {
                     if ($this->isCdpConnectionError($e)) {
-                        throw new ChromeHangException(
+                        throw new BrowserHangException(
                             'CDP connection lost during error validation: ' . $e->getMessage(),
                             0,
                             $e
@@ -151,15 +151,15 @@ class UI5ErrorDetector
                     }
                     if ($this->isConnectionTimeoutException($e)) {
                         if ($attempt < self::VALIDATE_RETRY_MAX) {
-                            // Chrome is still busy with a heavy JS cycle - wait and retry.
+                            // The browser is still busy with a heavy JS cycle - wait and retry.
                             usleep(self::VALIDATE_RETRY_DELAY_MS * 1000);
                             continue;
                         }
                         // All retries exhausted. A persistent CDP connection timeout here
-                        // means Chrome is wedged, not merely busy - fail loudly so the
+                        // means the browser is wedged, not merely busy - fail loudly so the
                         // recovery path can restart it, instead of silently returning and
                         // letting a broken browser corrupt subsequent steps.
-                        throw new ChromeHangException(
+                        throw new BrowserHangException(
                             'CDP connection timeout persisted after '
                             . self::VALIDATE_RETRY_MAX . ' attempts in assertNoErrors: '
                             . $e->getMessage(),

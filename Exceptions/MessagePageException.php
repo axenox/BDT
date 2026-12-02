@@ -25,7 +25,7 @@ class MessagePageException extends RuntimeException
     {
         $debugMessage = parent::createDebugWidget($debugMessage);
         $tab = $debugMessage->createTab();
-        $tab->setCaption('Chrome');
+        $tab->setCaption('Browser');
         $tab->addWidget(WidgetFactory::createFromUxonInParent($tab, new UxonObject([
             'widget_type' => 'Markdown',
             'height' => '100%',

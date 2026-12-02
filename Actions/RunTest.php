@@ -29,7 +29,7 @@ use Symfony\Component\Process\Process;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
 
 /**
- * Wrapper action for a single INTERACTIVE Behat run with dynamic Chrome-port allocation.
+ * Wrapper action for a single INTERACTIVE Behat run with a dynamically reserved browser session.
  *
  * WHY THIS ACTION EXISTS: testers start BDT via UI buttons that used to invoke plain
  * `vendor\bin\behat` against a behat.yml with a FIXED remote-debugging port. On a shared
@@ -138,7 +138,7 @@ class RunTest extends AbstractActionDeferred implements iCanBeCalledFromCLI
      * streaming actions and wires all of that correctly.
      *
      * WHY VALIDATE HERE BUT ALLOCATE THE PORT LATER: a free port must be bound as close as possible
-     * to launching Chrome to keep the probe->bind race window small, so it stays in performDeferred.
+     * to launching the browser to keep the probe->bind race window small, so it stays in performDeferred.
      *
      * WHY THE RUN SCOPE IS READ AND CHECKED FIRST: an unscoped invocation is the tester's own
      * mistake and the cheapest thing to detect, so it must be the first thing reported. Resolving
@@ -168,7 +168,7 @@ class RunTest extends AbstractActionDeferred implements iCanBeCalledFromCLI
         // --- Resolve inputs ---
         // The base config comes first among the infrastructure inputs: it is read from the existing
         // root behat.yml (written by the caller's `Behat init`, which this action does not repeat), and
-        // everything after it - port, run row, Chrome - depends on it. A missing file therefore fails
+        // everything after it - port, run row, browser - depends on it. A missing file therefore fails
         // right here, at handle() time, with the instruction to run init. The browser itself is selected
         // by name only: the BrowserManagerFactory owns the app-config keys (BROWSER.DEFAULT /
         // BROWSER.DEFINITIONS and the legacy ones), so there is one reader.
@@ -504,7 +504,7 @@ class RunTest extends AbstractActionDeferred implements iCanBeCalledFromCLI
                 // WHY A NESTED FINALLY AROUND THE LEASE RELEASE: the steps before it can throw (Symfony's
                 // Process::stop() does when Windows refuses to kill the child), and a throw there used to skip
                 // the reap while the outer finally still released the port - handing another run a port whose
-                // Chrome may still be alive. The nested finally makes the release run whatever happens above
+                // browser may still be alive. The nested finally makes the release run whatever happens above
                 // it; the exception itself still propagates. Released HERE, inside the run's catch, so a failing
                 // release (e.g. an attached browser's stop()) is recorded as the run's error like before.
                 try {
@@ -519,7 +519,7 @@ class RunTest extends AbstractActionDeferred implements iCanBeCalledFromCLI
                     }
                 } finally {
                     // The lease gives back the browser session in its own safe order: a local browser reaps any
-                    // orphaned Chrome bound to the session's profile and removes the profile dir BEFORE it
+                    // orphaned browser bound to the session's profile and removes the profile dir BEFORE it
                     // unlocks the port, so the freed port cannot be reclaimed by another interactive run whose
                     // fresh interactive<port> dir would then be deleted; an attached browser closes this run's
                     // tabs BEFORE it unlocks the endpoint.

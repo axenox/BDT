@@ -52,16 +52,37 @@ class BrowserDriverException extends RuntimeException
         return $this->session;
     }
     
+    /**
+     * Returns the caption of the browser debug tab: the name of the selected browser definition, or "Browser".
+     *
+     * WHY THE MANAGER AND NOT A HARD-CODED NAME: the tab used to say "Chrome" whatever browser was selected,
+     * so a report from another browser definition pointed the reader at the wrong one. The manager is the only
+     * place that knows which definition (BROWSER.DEFINITIONS entry) this process runs.
+     *
+     * WHY IT NEVER THROWS: it runs while the debug widget of an error is being rendered. No manager may exist
+     * yet (the error happened before formatter initialization), and a crash here would replace the real error
+     * with a meaningless secondary one - so every failure falls back to the generic caption.
+     *
+     * WHY getInstance() IS SAFE HERE: it only reads the process-wide instance and throws when none was
+     * initialized; it never creates or configures one (only initInstance() does). Rendering an error therefore
+     * cannot start a browser manager as a side effect.
+     *
+     * @return string Name of the selected browser definition, or "Browser" when it is unknown
+     */
     protected function getBrowserName() : string
     {
-        // TODO get browser name from the inner exception once we use other browser than chrome
-        return 'Chrome';
+        try {
+            $name = BrowserManagerFactory::getInstance()->getBrowserName();
+        } catch (\Throwable $ignored) {
+            $name = null;
+        }
+        return $name !== null && $name !== '' ? $name : 'Browser';
     }
 
     /**
      * Returns the OS process id of the browser, or NULL if it is unknown.
      *
-     * @return int|null The Chrome process id, or NULL if no Chrome is being managed.
+     * @return int|null The browser process id, or NULL if the manager does not own a browser process.
      */
     protected function getBrowserProcessId() : ?int
     {
@@ -81,7 +102,7 @@ class BrowserDriverException extends RuntimeException
      * Returns an empty array if the browser cannot be reached: this exception is raised when
      * the connection is broken, so a failing probe is the normal case and must not escape.
      *
-     * @return array The tab descriptors reported by Chrome, or an empty array if unavailable.
+     * @return array The tab descriptors reported by the browser, or an empty array if unavailable.
      */
     protected function getDriverTabList() : array
     {

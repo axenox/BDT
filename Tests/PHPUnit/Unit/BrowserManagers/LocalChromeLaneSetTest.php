@@ -151,7 +151,10 @@ class LocalChromeLaneSetTest extends TestCase
             $this->assertLessThanOrEqual($end, $port);
             $this->assertTrue($this->isLocked($port), 'Lane ' . $lane . ' must hold its port lock');
             $this->assertDirectoryExists($this->laneDir($lane));
-            $this->assertSame(LocalChromeManager::buildApiUrl($port), $lease->getConfigFragment()->getApiUrl());
+            $this->assertSame(
+                ['CHROME_DEBUG_API' => ['chrome' => ['api_url' => LocalChromeManager::buildApiUrl($port)]]],
+                $lease->getConfigFragment()->getMinkSessions()
+            );
             $this->assertNull($lease->getConfigFragment()->getBaseUrl());
             $this->assertSame($manager->getBrowserName(), $lease->getConfigFragment()->getBrowserName());
             $this->assertSame(

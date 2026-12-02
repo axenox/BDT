@@ -5,7 +5,7 @@ namespace axenox\BDT\Behat\Contexts\UI5Facade\Nodes;
 use axenox\BDT\Behat\Contexts\UI5Facade\UI5FacadeNodeFactory;
 use axenox\bdt\Behat\DatabaseFormatter\SubstepResult;
 use axenox\BDT\DataTypes\StepStatusDataType;
-use axenox\BDT\Exceptions\ChromeHangException;
+use axenox\BDT\Exceptions\BrowserHangException;
 use axenox\BDT\Interfaces\TestResultInterface;
 use exface\Core\Facades\ConsoleFacade\CliOutputPrinter;
 use exface\Core\Interfaces\Debug\LogBookInterface;
@@ -26,17 +26,17 @@ class UI5ContainerNode extends UI5AbstractNode
     * unsupported widget nodes are omitted because they produce no tester-relevant
     * verification and would only add technical rows to the report.
      *
-     * Chrome-hang recovery:
-     * If checkChildWorksAsExpected() throws a ChromeHangException (Chrome's CDP
+     * Browser-hang recovery:
+     * If checkChildWorksAsExpected() throws a BrowserHangException (the browser's CDP
      * connection was lost, typically after many GoToPage navigations in a long
      * tile run), the method:
-     *   1. Calls UI5Browser::recoverChrome() with the child widget's caption,
-     *      which triggers a Chrome restart, re-login, and direct navigation back
+     *   1. Calls UI5Browser::recoverBrowser() with the child widget's caption,
+     *      which triggers a browser restart, re-login, and direct navigation back
      *      to this container page.
      *   2. Retries the same child exactly once.
      *   3. Re-throws if the retry also hangs, stopping the run for this container.
      *
-     * Non-ChromeHangException failures from individual children are recorded in
+     * Non-BrowserHangException failures from individual children are recorded in
      * the logbook but do not stop iteration — all siblings are still tested.
      *
      * {@inheritDoc}
@@ -76,17 +76,17 @@ class UI5ContainerNode extends UI5AbstractNode
                     }
                     break; // child validated — move to the next sibling
 
-                } catch (ChromeHangException $e) {
+                } catch (BrowserHangException $e) {
                     $attempt++;
                     if ($attempt >= 2) {
-                        // Chrome hung even after a fresh restart on this child.
+                        // The browser hung even after a fresh restart on this child.
                         throw $e;
                     }
                     $caption = $childWidget->getCaption() ?: $childWidget->getId();
-                    $logbook->addLine('Chrome hang on child "' . $caption . '" — attempting recovery (attempt ' . $attempt . ')');
-                    // Restart Chrome, re-login, and navigate directly back to
+                    $logbook->addLine('Browser hang on child "' . $caption . '" — attempting recovery (attempt ' . $attempt . ')');
+                    // Restart the browser, re-login, and navigate directly back to
                     // this container page so the retry starts from a clean state.
-                    $this->getBrowser()->recoverChrome($containerAlias);
+                    $this->getBrowser()->recoverBrowser($containerAlias);
                 }
                  catch (\Throwable $e) {
                     // Record the failure on the child and keep testing its siblings.

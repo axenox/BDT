@@ -20,9 +20,9 @@ final class GeneratedBehatConfig
      * definition, which the child reads itself.
      *
      * WHY A FRAGMENT AND NOT THE MANAGER: this class used to branch on the kind of manager and build the
-     * api_url and browser.config itself, so it had to know the local Chrome session layout and the DevTools
-     * endpoint normalization. The manager that owns that knowledge now builds the fragment; this method only
-     * places it, so a new kind of browser needs no change here.
+     * Mink session and browser.config itself, so it had to know the browser's driver and session layout and
+     * the endpoint normalization. The manager that owns that knowledge now builds the fragment - including the
+     * complete Mink session entry; this method only places it, so a new kind of browser needs no change here.
      *
      * WHY browser.config IS ALWAYS WRITTEN: the generated config imports the base behat.yml, whose
      * browser.config carries per-run defaults for direct behat runs (port 9222, a profile dir). Behat merges
@@ -59,7 +59,7 @@ final class GeneratedBehatConfig
 
         $extensions = [
             $minkExtension => [
-                'sessions' => ['CHROME_DEBUG_API' => ['chrome' => ['api_url' => $browser->getApiUrl()]]]
+                'sessions' => $browser->getMinkSessions()
             ],
             $formatterExtension => [
                 // Present even when empty, so it replaces the base config's per-run defaults (see docblock).

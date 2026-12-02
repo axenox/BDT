@@ -3,7 +3,7 @@
 namespace axenox\BDT\Behat\Contexts\UI5Facade;
 
 use axenox\BDT\Exceptions\BrowserTimeoutException;
-use axenox\BDT\Exceptions\ChromeHangException;
+use axenox\BDT\Exceptions\BrowserHangException;
 use axenox\BDT\Exceptions\FacadeBrowserException;
 use Behat\Mink\Session;
 use Exception;
@@ -471,12 +471,12 @@ class UI5WaitManager
 
     /**
      * Executes a Mink session->wait() call and re-throws CDP connection failures
-     * as a ChromeHangException.
+     * as a BrowserHangException.
      *
      * session->wait() blocks indefinitely when Chrome's WebSocket connection is
      * lost, because it keeps sending CDP commands that never receive a response.
      * This wrapper catches the lower-level connection throwables that surface in
-     * that scenario and converts them into a ChromeHangException so that callers
+     * that scenario and converts them into a BrowserHangException so that callers
      * can react to a hung browser without waiting for the outer process timeout
      * (e.g. Symfony Process's 600-second limit).
      *
@@ -487,7 +487,7 @@ class UI5WaitManager
      * @param int $timeoutMs Maximum time to wait in milliseconds.
      * @param string $js JavaScript condition to evaluate repeatedly.
      * @return bool True if the JS condition became truthy within the timeout.
-     * @throws ChromeHangException If the CDP connection is detected as lost.
+     * @throws BrowserHangException If the CDP connection is detected as lost.
      * @throws \Throwable          Any other non-connection throwable is re-thrown as-is.
      */
     private function waitWithCdpGuard(int $timeoutMs, string $js): bool
@@ -496,21 +496,21 @@ class UI5WaitManager
             return $this->session->wait($timeoutMs, $js);
         } catch (\Throwable $e) {
             if ($this->isCdpConnectionError($e)) {
-                throw new ChromeHangException(
+                throw new BrowserHangException(
                     'CDP connection lost during wait: ' . $e->getMessage(),
                     0,
                     $e
                 );
             }
-            // A socket read timeout here means Chrome did not answer a single
+            // A socket read timeout here means the browser did not answer a single
             // Runtime.evaluate poll within socket_timeout. Because ChromeDriver::wait()
             // is iteration-based rather than wall-clock based, such a stalled read would
             // otherwise silently inflate a nominal wait far past its intended ceiling.
-            // Treat it as a hang so the recovery path can restart Chrome instead of
+            // Treat it as a hang so the recovery path can restart the browser instead of
             // letting the step hang until the outer process timeout.
             if ($this->isSocketReadTimeout($e)) {
-                throw new ChromeHangException(
-                    'Chrome did not respond within socket_timeout during wait: ' . $e->getMessage(),
+                throw new BrowserHangException(
+                    'The browser did not respond within socket_timeout during wait: ' . $e->getMessage(),
                     0,
                     $e
                 );
@@ -527,7 +527,7 @@ class UI5WaitManager
      * StreamReadException once socket_timeout elapses. Its message does not match any
      * keyword in isCdpConnectionError(), so without this check the throwable would be
      * re-thrown raw and the step would fail with an opaque low-level error instead of
-     * triggering the Chrome-restart recovery path.
+     * triggering the browser recovery path.
      *
      * Kept SEPARATE from isCdpConnectionError() on purpose: validateNoErrors() must be
      * able to RETRY a transient read timeout, whereas a read timeout during an
