@@ -27,10 +27,10 @@ class UI5BrowserContextRecoveryMessageTest extends TestCase
     public function testOwnedDeadBrowserIsRestarted(): void
     {
         $manager = $this->createStubForIntersectionOfInterfaces([BrowserManagerInterface::class, OwnsBrowserProcessInterface::class]);
-        $manager->method('describe')->willReturn('local Chrome, headless, port 9222');
+        $manager->method('describe')->willReturn('local Chrome, headless, port 9201');
 
         $this->assertSame(
-            'The browser was lost (local Chrome, headless, port 9222) - restarting it and logging in again. Target: ',
+            'The browser was lost (local Chrome, headless, port 9201) - restarting it and logging in again. Target: ',
             $this->describe($manager, false)
         );
     }
@@ -41,10 +41,10 @@ class UI5BrowserContextRecoveryMessageTest extends TestCase
     public function testOwnedLiveBrowserIsReattached(): void
     {
         $manager = $this->createStubForIntersectionOfInterfaces([BrowserManagerInterface::class, OwnsBrowserProcessInterface::class]);
-        $manager->method('describe')->willReturn('local Chrome, headless, port 9222');
+        $manager->method('describe')->willReturn('local Chrome, headless, port 9201');
 
         $this->assertSame(
-            'The browser page was lost (local Chrome, headless, port 9222) - reattaching and logging in again. Target: ',
+            'The browser page was lost (local Chrome, headless, port 9201) - reattaching and logging in again. Target: ',
             $this->describe($manager, true)
         );
     }

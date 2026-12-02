@@ -23,7 +23,7 @@ use exface\Core\Exceptions\RuntimeException;
  * {
  *     "executable": "data\\axenox\\BDT\\GoogleChromePortable\\App\\Chrome-bin\\chrome.exe",
  *     "headless": true,
- *     "port_band_interactive": "9201-9251",
+ *     "port_band_interactive": "9201-9250",
  *     "port_band_scheduled": "9251-9300"
  * }
  *  
@@ -61,7 +61,9 @@ class LocalChromeManager extends AbstractBrowserManager implements BrowserTabCon
     public const STALE_PROFILE_MAX_AGE_SECONDS = 6 * 3600;
 
     private const DEFAULT_PORT = 9222;
-    private const DEFAULT_PORT_BAND_INTERACTIVE = '9201-9251';
+    // Range endpoints are inclusive: the defaults must not share a port (9250 / 9251) and must equal the bands
+    // shipped in Config/axenox.BDT.config.json. The interactive default used to end at 9251 and overlapped.
+    private const DEFAULT_PORT_BAND_INTERACTIVE = '9201-9250';
     private const DEFAULT_PORT_BAND_SCHEDULED = '9251-9300';
 
     // The interactive port band lives in this manager's configuration (port_band_interactive)
@@ -171,14 +173,14 @@ class LocalChromeManager extends AbstractBrowserManager implements BrowserTabCon
     }
 
     /**
-     * Range of debugging ports for tests started interactively (from the UI), e.g. `9201-9251`.
+     * Range of debugging ports for tests started interactively (from the UI), e.g. `9201-9250`.
      * 
      * Keep it disjoint from `port_band_scheduled` so a tester starting a run never collides with the
      * scheduled parallel fleet.
      * 
      * @uxon-property port_band_interactive
      * @uxon-type string
-     * @uxon-default 9201-9251
+     * @uxon-default 9201-9250
      * 
      * WHY RETAINED HERE: the interactive band belongs to the local manager's configuration; reserveSession()
      * reads it through getPortBandInteractive() to pick the port of a RunTest session.
@@ -672,7 +674,7 @@ class LocalChromeManager extends AbstractBrowserManager implements BrowserTabCon
     }
 
     /**
-     * Returns the configured UXON property `port_band_interactive`, or its default `9201-9251`.
+     * Returns the configured UXON property `port_band_interactive`, or its default `9201-9250`.
      *
      * WHY A PUBLIC GETTER: it is the read accessor of a UXON property, the normal ExFace pairing with
      * setPortBandInteractive(). Inside the manager, reserveSession() reads the band through it, so the default
@@ -695,7 +697,11 @@ class LocalChromeManager extends AbstractBrowserManager implements BrowserTabCon
     }
 
     /**
-     * Describes local visibility and port in startup and recovery diagnostics.
+     * Describes local visibility and, when known, the port in startup and recovery diagnostics.
+     *
+     * WHY NO DEFAULT PORT: a coordinator (e.g. in RunTest) holds no port - its lease does. Falling back to
+     * DEFAULT_PORT made the RunTest log print "port 9222" while the session ran on e.g. 9201. A port this
+     * manager does not know is omitted instead; the reserved port is printed by the lease.
      *
      * {@inheritDoc}
      *
@@ -703,8 +709,8 @@ class LocalChromeManager extends AbstractBrowserManager implements BrowserTabCon
      */
     public function describe(): string
     {
-        return $this->describeBrowserMode()
-            . ', port ' . ($this->port ?? $this->configuredPort ?? self::DEFAULT_PORT);
+        $port = $this->port ?? $this->configuredPort;
+        return $this->describeBrowserMode() . ($port === null ? '' : ', port ' . $port);
     }
 
     /**
@@ -805,41 +811,54 @@ class LocalChromeManager extends AbstractBrowserManager implements BrowserTabCon
 
     /**
      * Waits for a navigable page so driver initialization does not race Chrome's CDP startup.
+     *
+     * WHY microtime(): time() has whole-second resolution, so the timeout could be up to a second short
+     * and the logged "ready after N ms" was always a multiple of 1000 (usually 0) - useless for diagnosis.
+     *
+     * WHY THE try/finally BLOCKS: the success path used to return from inside the tab loop without undoing its
+     * two indents, so every later line of the logbook was indented too deep. Each indent is now undone in a
+     * finally, on every exit path (ready, timeout, or an exception from the DevTools client).
      */
     private function waitUntilReady(int $port, int $timeoutSeconds = 10): void
     {
         $this->getLogbook()->addLine('waitUntilReady(): polling ' . self::buildApiUrl($port) . "/json/list (timeout: {$timeoutSeconds}s)...");
         $this->getLogbook()->addIndent(+1);
-        $start = time();
-        $attempt = 0;
-        while (time() - $start < $timeoutSeconds) {
-            $attempt++;
-            $pages = (new ChromeDevToolsHttpClient(self::buildApiUrl($port), $this->getLogbook()))->getTabList();
-            if ($pages === []) {
-                $this->getLogbook()->addLine("Attempt #{$attempt}: tab list empty or Chrome not yet reachable — retrying in 200 ms...");
-            } else {
-                $this->getLogbook()->addLine("Attempt #{$attempt}: received " . count($pages) . " tab(s)");
-                $this->getLogbook()->addIndent(+1);
-                foreach ($pages as $page) {
-                    $type = $page['type'] ?? '(no type)';
-                    $wsUrl = $page['webSocketDebuggerUrl'] ?? '';
-                    $this->getLogbook()->addLine("tab type: {$type}, url: " . ($page['url'] ?? '(none)') . ", wsDebuggerUrl: " . ($wsUrl !== '' ? $wsUrl : '(empty)'));
-                    if ($type === 'page' && $wsUrl !== '') {
-                        $elapsed = round((time() - $start) * 1000);
-                        $this->getLogbook()->addLine("Chrome ready after {$attempt} attempt(s) ({$elapsed} ms)");
-                        return;
+        try {
+            $start = microtime(true);
+            $attempt = 0;
+            while (microtime(true) - $start < $timeoutSeconds) {
+                $attempt++;
+                $pages = (new ChromeDevToolsHttpClient(self::buildApiUrl($port), $this->getLogbook()))->getTabList();
+                if ($pages === []) {
+                    $this->getLogbook()->addLine("Attempt #{$attempt}: tab list empty or Chrome not yet reachable — retrying in 200 ms...");
+                } else {
+                    $this->getLogbook()->addLine("Attempt #{$attempt}: received " . count($pages) . " tab(s)");
+                    $this->getLogbook()->addIndent(+1);
+                    try {
+                        foreach ($pages as $page) {
+                            $type = $page['type'] ?? '(no type)';
+                            $wsUrl = $page['webSocketDebuggerUrl'] ?? '';
+                            $this->getLogbook()->addLine("tab type: {$type}, url: " . ($page['url'] ?? '(none)') . ", wsDebuggerUrl: " . ($wsUrl !== '' ? $wsUrl : '(empty)'));
+                            if ($type === 'page' && $wsUrl !== '') {
+                                $elapsed = round((microtime(true) - $start) * 1000);
+                                $this->getLogbook()->addLine("Chrome ready after {$attempt} attempt(s) ({$elapsed} ms)");
+                                return;
+                            }
+                        }
+                    } finally {
+                        $this->getLogbook()->addIndent(-1);
                     }
+                    $this->getLogbook()->addLine("Attempt #{$attempt}: no ready page tab yet — retrying in 200 ms...");
                 }
-                $this->getLogbook()->addIndent(-1);
-                $this->getLogbook()->addLine("Attempt #{$attempt}: no ready page tab yet — retrying in 200 ms...");
+                usleep(200_000);
             }
-            usleep(200_000);
-        }
 
-        $msg = "**ERROR** Chrome did not become ready on port {$port} within {$timeoutSeconds} seconds.";
-        $this->getLogbook()->addLine($msg . " (total attempts: {$attempt})");
-        $this->getLogbook()->addIndent(-1);
-        throw new RuntimeException($msg);
+            $msg = "**ERROR** Chrome did not become ready on port {$port} within {$timeoutSeconds} seconds.";
+            $this->getLogbook()->addLine($msg . " (total attempts: {$attempt})");
+            throw new RuntimeException($msg);
+        } finally {
+            $this->getLogbook()->addIndent(-1);
+        }
     }
 
     /**

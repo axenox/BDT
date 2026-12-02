@@ -6,7 +6,7 @@ Big points
 
 - Browser recovery is no longer named after Chrome: the Behat output and the log say `[Browser recovery]`
   (before: `[Chrome recovery]`) and name the browser through its manager, e.g. `The browser was lost
-  (local Chrome, headless, port 9222) - restarting it ...`. Anything that searches logs for the old prefix
+  (local Chrome, headless, port 9201) - restarting it ...`. Anything that searches logs for the old prefix
   must look for `[Browser recovery]`.
 - The startup banner of each Behat process says `Browser:` instead of `Chrome:`. The browser tab in error
   details shows the name of the selected browser definition instead of always "Chrome".
@@ -53,6 +53,24 @@ Big points
   configs. Lane configs a killed run left behind - and old `behat_scheduled_lane<N>.yml` files - are deleted
   at the start of the next RunParallel once they are older than a run may last, at least 6 hours (log line
   `BDT lane config sweep: Removed abandoned lane config ...`).
+- A missing `PARALLEL.MAX_WORKERS` no longer stops RunParallel with `Required configuration key
+  "PARALLEL.MAX_WORKERS" not found!`; it means 4 workers, the shipped value. A value below 1 is still refused.
+- The "Configuration" block of a RunTest run log no longer shows a made-up `port 9222` in its `Browser:` line
+  (e.g. `Browser: local Chrome, headless`). The port the run really uses is the one in the line above it
+  (`Allocated port ...`).
+- The default interactive port band of the local browser is `9201-9250` (was `9201-9251`, which shared port
+  `9251` with the scheduled band `9251-9300`). It now matches the shipped config and the documentation.
+- On Linux, stopping a browser kills its whole process group only when the browser process leads that group
+  (as a browser BDT started itself does). Otherwise only that process is stopped, so a process group of e.g.
+  the PHP or queue process is never killed. Known limit: for a browser process that does not lead its group
+  (one found by a cleanup scan), its child processes are not killed explicitly; they are expected to exit
+  with the browser process, but this is not yet verified on Linux.
+- Waiting for a freshly started local browser measures time precisely (the logged `Chrome ready after ...
+  ms` is no longer a multiple of 1000), and the browser log is no longer indented too deep after that wait.
+- A remote browser (`RemoteChromeManager`) keeps its list of pre-existing tabs when closing this run's tabs
+  fails, so a later stop still closes them; before, they counted as pre-existing and stayed open in the remote
+  container. The failure is also written to the workbench log as a warning. Known limit: tabs left by an
+  earlier PHP process are still treated as pre-existing.
 
 BREAKING changes
 

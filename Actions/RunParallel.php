@@ -119,10 +119,10 @@ class RunParallel extends AbstractAction implements iCanBeCalledFromCLI
     // limit quickly and steps out so the remaining work goes to lanes that still function.
     private const LANE_MAX_CONSECUTIVE_TIMEOUTS = 2;
 
-    // App-config keys for the parallel orchestration layer. Kept as constants so the reads in
-    // resolveMaxWorkers()/resolveWorkerIdleTimeout() can never drift from config. Browser settings
-    // (executable, headless, port bands) are NOT here: they belong to the browser manager and its lane set.
-    private const CFG_MAX_WORKERS = 'PARALLEL.MAX_WORKERS';
+    // App-config keys for the parallel orchestration layer. Kept as constants so the read in
+    // resolveWorkerIdleTimeout() can never drift from config. PARALLEL.MAX_WORKERS lives in BdtConfig
+    // (BdtConfig::resolveMaxWorkers()). Browser settings (executable, headless, port bands) are NOT here:
+    // they belong to the browser manager and its lane set.
     private const CFG_WORKER_IDLE_TIMEOUT = 'PARALLEL.WORKER_IDLE_TIMEOUT_SECONDS';
 
     // File name prefix of every lane config in the installation root: written by writeLaneConfig() as
@@ -481,7 +481,7 @@ class RunParallel extends AbstractAction implements iCanBeCalledFromCLI
                 // there is work for would only reserve lane resources that never run anything.
                 // Beyond that cap the features are NOT pre-assigned: they form one queue that the lanes
                 // pull from as they become free (see runFleet).
-                $maxWorkers   = $this->resolveMaxWorkers();
+                $maxWorkers   = BdtConfig::resolveMaxWorkers($this->getWorkbench());
                 $workerCount  = max(1, min($maxWorkers, count($matchedFiles)));
 
                 // --- Step 4b: announce the resolved run configuration BEFORE any worker starts, so the
@@ -894,24 +894,6 @@ class RunParallel extends AbstractAction implements iCanBeCalledFromCLI
     }
 
     /**
-     * Resolves the maximum worker count from app config.
-     *
-     * Why config-driven: the sensible parallelism level depends on the host (CPU/RAM, number of
-     * browser instances it can host). Keeping it in app config lets ops tune it without code
-     * changes. There is deliberately NO user-pool ceiling - users are provisioned per role at
-     * run-time, so the real cap is simply this value vs. the number of features.
-     */
-    private function resolveMaxWorkers(): int
-    {
-        $cfg = $this->getWorkbench()->getApp(BDTApp::APP_ALIAS)->getConfig();
-        $max = (int) $cfg->getOption(self::CFG_MAX_WORKERS);
-        if ($max < 1) {
-            throw new RuntimeException(self::CFG_MAX_WORKERS . ' must be >= 1, got ' . $max);
-        }
-        return $max;
-    }
-
-    /**
      * Builds the human-readable startup banner that sets the user's expectation before any worker
      * starts: how many workers will actually run (and why, vs. the configured maximum), what browser
      * the lanes get (e.g. visible or headless, and their port band), and whether the coordinator itself
@@ -940,7 +922,7 @@ class RunParallel extends AbstractAction implements iCanBeCalledFromCLI
         if ($workerCount < $maxWorkers) {
             $reason = 'capped by ' . $matchedFeatures . ' matched feature(s)';
         } else {
-            $reason = 'limited by ' . self::CFG_MAX_WORKERS . '=' . $maxWorkers;
+            $reason = 'limited by ' . BdtConfig::PARALLEL_MAX_WORKERS . '=' . $maxWorkers;
         }
 
         $lines = [

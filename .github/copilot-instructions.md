@@ -91,6 +91,7 @@ Existing shared building blocks — use them instead of reimplementing:
 | App alias `axenox.BDT` (every `getApp()` call) | `BDTApp::APP_ALIAS` |
 | App-config keys read by more than one class (`TEST_USER.*`, `PARALLEL.WORKER_TIMEOUT_SECONDS`) | `BdtConfig` constants |
 | Per-process wall-clock timeout (absent = 1800 s, `<= 0` = disabled) | `BdtConfig::resolveWorkerTimeout()` |
+| RunParallel lane ceiling `PARALLEL.MAX_WORKERS` (absent = 4, `< 1` = error) | `BdtConfig::resolveMaxWorkers()` |
 | CLI option names of RunTest / RunParallel (`tags`, `feature`, `suite`, `behat_config`, `browser`) | `RunOptions` constants |
 | Reading an option from the task (trimmed, blank = absent) | `RunOptions::read()` |
 | Base config file name `behat.yml` | `BdtPaths::BEHAT_CONFIG_FILE_NAME` |

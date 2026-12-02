@@ -92,8 +92,9 @@ class BrowserManagerConfigValidationTest extends TestCase
     }
 
     /**
-     * A lane set describes the browser mode and the lane band without any driver port, while the normal
-     * description retains its existing port behavior.
+     * A lane set describes the browser mode and the lane band without any driver port; the normal description
+     * shows a port only when the manager knows one - a coordinator without a port must not claim the default
+     * 9222, because RunTest printed exactly that while its session ran on a different port.
      */
     public function testLocalLaneDescriptionOmitsPortWithoutChangingNormalDescription(): void
     {
@@ -104,7 +105,7 @@ class BrowserManagerConfigValidationTest extends TestCase
 
         $this->assertSame('local Chrome, headless, lanes on ports 9251-9300', $coordinator->openLaneSet(sys_get_temp_dir(), $behatConfig, 'run-uid')->describe());
         $this->assertSame('local Chrome, headless, lanes on ports 9251-9300', $lane->openLaneSet(sys_get_temp_dir(), $behatConfig, 'run-uid')->describe());
-        $this->assertSame('local Chrome, headless, port 9222', $coordinator->describe());
+        $this->assertSame('local Chrome, headless', $coordinator->describe());
         $this->assertSame('local Chrome, headless, port 9251', $lane->describe());
     }
 

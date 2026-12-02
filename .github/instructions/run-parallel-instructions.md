@@ -738,7 +738,7 @@ keep running (10) / stalled (102).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `PARALLEL.MAX_WORKERS` | — (required, ≥1) | Lane ceiling |
+| `PARALLEL.MAX_WORKERS` | `4` (optional, ≥1; a value below 1 is refused) | Lane ceiling. Read by `BdtConfig::resolveMaxWorkers()` |
 | `TEST_USER.INTERACTIVE_SLOTS` | `10` (integer ≥ 1; anything else is refused) | Size of the pool of interactive test-user slots: the maximum number of concurrent RunTest runs and of distinct `<TEST_USER.USERNAME>_interactive<slot>` users |
 | `PARALLEL.WORKER_TIMEOUT_SECONDS` | 1800 | Total wall-clock ceiling per feature (RunParallel) and per run (RunTest). `0` or negative disables, for both. Trade-off: the fleet is still protected by its idle timeout, but RunTest has none - with `0` a hung RunTest keeps its port, test-user slot and run row until it is killed by hand |
 | `PARALLEL.WORKER_IDLE_TIMEOUT_SECONDS` | 600 | Idle ceiling per feature. `0` disables |

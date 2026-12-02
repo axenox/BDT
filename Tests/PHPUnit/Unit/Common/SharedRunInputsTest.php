@@ -5,7 +5,11 @@ use axenox\BDT\BDTApp;
 use axenox\BDT\Behat\Common\BdtConfig;
 use axenox\BDT\Behat\Common\RunOptions;
 use exface\Core\CommonLogic\Workbench;
+use exface\Core\Exceptions\RuntimeException;
+use exface\Core\Interfaces\AppInterface;
+use exface\Core\Interfaces\ConfigurationInterface;
 use exface\Core\Interfaces\Tasks\TaskInterface;
+use exface\Core\Interfaces\WorkbenchInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -40,6 +44,51 @@ class SharedRunInputsTest extends TestCase
             'negative disables' => [-1, null],
             'positive is used' => [7200, 7200.0],
         ];
+    }
+
+    /**
+     * A missing PARALLEL.MAX_WORKERS used to abort RunParallel with a generic config error; it now means 4.
+     */
+    public function testMaxWorkersFallsBackToTheShippedDefaultWhenAbsent(): void
+    {
+        $this->assertSame(4, BdtConfig::resolveMaxWorkers($this->workbenchWithMaxWorkers(null)));
+    }
+
+    /**
+     * A present value below 1 is an operator mistake and must still fail loudly, not fall back to the default.
+     */
+    public function testMaxWorkersBelowOneIsRefused(): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage(BdtConfig::PARALLEL_MAX_WORKERS . ' must be >= 1, got 0');
+
+        BdtConfig::resolveMaxWorkers($this->workbenchWithMaxWorkers(0));
+    }
+
+    /**
+     * Builds a workbench whose BDT config holds only PARALLEL.MAX_WORKERS (or nothing when NULL).
+     *
+     * WHY STUBS AND NOT A REAL WORKBENCH: a real one layers the installation's own config over the shipped
+     * one, which defines the key - "absent" could then never be tested, and the result would depend on the
+     * developer's machine.
+     */
+    private function workbenchWithMaxWorkers(?int $value): WorkbenchInterface
+    {
+        $config = $this->createStub(ConfigurationInterface::class);
+        $config->method('hasOption')->willReturnCallback(
+            fn (string $key) => $value !== null && $key === BdtConfig::PARALLEL_MAX_WORKERS
+        );
+        $config->method('getOption')->willReturnCallback(function (string $key) use ($value) {
+            if ($value === null || $key !== BdtConfig::PARALLEL_MAX_WORKERS) {
+                throw new RuntimeException('Config key "' . $key . '" read although it is absent');
+            }
+            return $value;
+        });
+        $app = $this->createStub(AppInterface::class);
+        $app->method('getConfig')->willReturn($config);
+        $workbench = $this->createStub(WorkbenchInterface::class);
+        $workbench->method('getApp')->willReturn($app);
+        return $workbench;
     }
 
     /**
