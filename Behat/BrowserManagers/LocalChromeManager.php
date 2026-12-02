@@ -2,6 +2,7 @@
 namespace axenox\BDT\Behat\BrowserManagers;
 
 use axenox\BDT\Behat\Common\BdtPaths;
+use axenox\BDT\Behat\Common\Traits\ChromeMinkSessionTrait;
 use axenox\BDT\Behat\Common\Traits\ChromeProfileReaperTrait;
 use axenox\BDT\Behat\Common\Traits\PortProbingTrait;
 use axenox\BDT\Behat\Common\XdebugState;
@@ -45,6 +46,7 @@ use exface\Core\Exceptions\RuntimeException;
  */
 class LocalChromeManager extends AbstractBrowserManager implements BrowserTabControlInterface, OwnsBrowserProcessInterface, SupportsParallelLanesInterface
 {
+    use ChromeMinkSessionTrait;
     use ChromeProfileReaperTrait;
     use PortProbingTrait;
 
@@ -612,7 +614,8 @@ class LocalChromeManager extends AbstractBrowserManager implements BrowserTabCon
     }
 
     /**
-     * Describes one local session: api_url from buildApiUrl(), browser.config with port and profile dir.
+     * Describes one local session: Mink sessions from buildMinkSessions() for the buildApiUrl() of the port,
+     * browser.config with port and profile dir.
      *
      * WHY ONE METHOD FOR LANES AND THE INTERACTIVE SESSION: the interactive session lease and the lane set
      * both describe a local browser by port and profile dir. Building that description in one place keeps the
@@ -632,7 +635,7 @@ class LocalChromeManager extends AbstractBrowserManager implements BrowserTabCon
     private function buildConfigFragment(int $port, string $userDataDirRelative): BrowserConfigFragment
     {
         return new BrowserConfigFragment(
-            self::buildApiUrl($port),
+            self::buildMinkSessions(self::buildApiUrl($port)),
             null,
             $this->getBrowserName(),
             ['port' => $port, 'user_data_dir' => $userDataDirRelative]

@@ -13,7 +13,7 @@ use axenox\BDT\Behat\Events\BeforeSubstep;
 use axenox\BDT\Behat\Events\SubstepCoverageIdentity;
 use axenox\BDT\DataTypes\StepStatusDataType;
 use axenox\BDT\Exceptions\AjaxException;
-use axenox\BDT\Exceptions\ChromeHangException;
+use axenox\BDT\Exceptions\BrowserHangException;
 use axenox\BDT\Exceptions\FacadeNodeException;
 use axenox\BDT\Exceptions\FacadeNodeScriptException;
 use axenox\BDT\Exceptions\UIException;
@@ -930,7 +930,7 @@ JS
      *  cleanup logic does not interfere with the screenshot: anything inside $fn that runs
      *  after the failure point would change the browser state before the screenshot is taken.
      *
-     *  Browser failure-handling steps are wrapped in secondary try/catch blocks. If Chrome has
+     *  Browser failure-handling steps are wrapped in secondary try/catch blocks. If the browser has
      *  crashed, any of those steps can throw a secondary CDP exception (e.g. "Server is closed",
      *  "Unable to connect to tcp://..."). Without the secondary guard that exception would escape
      *  runAsSubstep, replace the original error in the caller's error report, and surface as a
@@ -1013,26 +1013,26 @@ JS
             // the original failure. The exception is retained in the failed result, not rethrown here.
             $isCdpCrash = $this->isCdpConnectionError($e);
             if ($isCdpCrash) {
-                // Best-effort: capture may fail if Chrome is already dead.
+                // Best-effort: capture may fail if the browser is already dead.
                 try {
                     $this->getBrowser()->captureScreenshot($logbook);
                 } catch (Throwable $ignored) {
                 }
-                if ($e instanceof ChromeHangException) {
+                if ($e instanceof BrowserHangException) {
                     // WHY NO URL FROM THE SESSION: getCurrentUrl() asks the browser that just hung, so on a dead
-                    // Chrome it threw from inside this catch block - escaping runAsSubstep() without an AfterSubstep
+                    // browser it threw from inside this catch block - escaping runAsSubstep() without an AfterSubstep
                     // event and replacing the original error. It also returned a full URL where a page alias is
                     // expected. An empty target lets the context use the page it recorded itself.
                     // WHY GUARDED: a failed recovery must never replace $e; the failure is still recorded below.
                     try {
-                        $this->getBrowser()->recoverChrome('');
+                        $this->getBrowser()->recoverBrowser('');
                     } catch (Throwable $recoveryError) {
-                        $logbook?->addLine('**WARNING:** Chrome recovery failed: ' . $recoveryError->getMessage());
+                        $logbook?->addLine('**WARNING:** browser recovery failed: ' . $recoveryError->getMessage());
                     }
                 }
             }
 
-            // Steps 2–5 all touch the live browser or DOM. If Chrome has crashed, any of
+            // Steps 2–5 all touch the live browser or DOM. If the browser has crashed, any of
             // them can throw a secondary CDP exception ("Server is closed", socket errors, …).
             // The outer guard ensures that a secondary failure never escapes runAsSubstep and
             // never replaces the original exception $e in the caller's error report.
@@ -1048,7 +1048,7 @@ JS
                     }
                 }
                 // getWidgetType() calls getAttribute() on the live DOM — safe during normal
-                // failures but will throw if Chrome has crashed. Fall back to the PHP class
+                // failures but will throw if the browser has crashed. Fall back to the PHP class
                 // name so the reset log line is still written even when the browser is gone.
                 try {
                     $widgetTypeLabel = $this->getWidgetType() ?? get_class($this);
@@ -1060,7 +1060,7 @@ JS
                 $logbook?->continueLine(' - resetting ' . $widgetTypeLabel);
                 $this->reset();
             } catch (Throwable $secondaryError) {
-                // A secondary CDP/browser error occurred during failure handling (e.g. Chrome
+                // A secondary CDP/browser error occurred during failure handling (e.g. the browser
                 // crashed between the original failure and the screenshot/reset calls).
                 // The logException call is wrapped defensively: when the monitor filegroup is full
                 // the monitor write itself can fail and leave the ambient transaction unrollbackable,
@@ -1070,7 +1070,7 @@ JS
                     ErrorManager::getInstance()->logException($secondaryError, $this->getBrowser()->getWorkbench());
                 } catch (Throwable $ignored) {
                 }
-                $logbook?->addLine('**WARNING:** Secondary error during failure handling (Chrome may have crashed): ' . $secondaryError->getMessage());
+                $logbook?->addLine('**WARNING:** Secondary error during failure handling (the browser may have crashed): ' . $secondaryError->getMessage());
                 // The original failure was fixed before handling began; secondary errors cannot change it.
             }
             // Helpers and callbacks can log without throwing; report this frame's failure ID, not theirs.

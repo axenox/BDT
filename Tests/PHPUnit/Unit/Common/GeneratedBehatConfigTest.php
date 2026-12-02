@@ -4,7 +4,6 @@ namespace axenox\BDT\Tests\PHPUnit\Unit\Common;
 use axenox\BDT\BDTApp;
 use axenox\BDT\Behat\BrowserManagers\BrowserConfigFragment;
 use axenox\BDT\Behat\BrowserManagers\BrowserManagerFactory;
-use axenox\BDT\Behat\BrowserManagers\LocalChromeManager;
 use axenox\BDT\Behat\Common\GeneratedBehatConfig;
 use axenox\BDT\Behat\Common\LaneNaming;
 use axenox\BDT\Behat\DatabaseFormatter\DatabaseFormatterExtension;
@@ -49,17 +48,19 @@ class GeneratedBehatConfigTest extends TestCase
     }
 
     /**
-     * A local browser's fragment as LocalChromeManager builds it for a session on the given port and profile.
+     * A local browser's fragment with the values LocalChromeManager puts into it for a session on the given
+     * port and profile.
      *
      * WHY BUILT HERE AND NOT BY THE MANAGER: the manager's builder is private and only reachable through a
-     * reservation, which cannot produce the arbitrary profile values these writer tests need (e.g. a quote in
-     * the name). What the manager really puts into the fragment is pinned by LocalChromeSessionLeaseTest and
-     * LocalChromeLaneSetTest; this class pins what the writer makes of it.
+     * reservation, which cannot produce the arbitrary ports and profile values these writer tests need (e.g. a
+     * quote in the name). The Mink sessions are therefore written out literally here; that the manager really
+     * returns exactly this entry is pinned by LocalChromeSessionLeaseTest and LocalChromeLaneSetTest. This class
+     * pins what the writer makes of it.
      */
     private function localFragment(int $port, string $userDataDirRelative): BrowserConfigFragment
     {
         return new BrowserConfigFragment(
-            LocalChromeManager::buildApiUrl($port),
+            ['CHROME_DEBUG_API' => ['chrome' => ['api_url' => 'http://127.0.0.1:' . $port]]],
             null,
             'local-chrome',
             ['port' => $port, 'user_data_dir' => $userDataDirRelative]
@@ -180,6 +181,88 @@ class GeneratedBehatConfigTest extends TestCase
         $this->assertNull($manager);
         $this->assertSame([], $config);
         $this->assertSame('azure-chrome', $name);
+    }
+
+    /**
+     * The generated files are byte-for-byte what the writer produced while it built the Mink session itself.
+     *
+     * WHY LITERAL TEXT: the Mink session entry moved from GeneratedBehatConfig into the browser managers'
+     * fragment. The expected files below are the output of the code before that move, written out by hand, so
+     * nothing of the new code takes part in building the expectation. Any change in the session name, the
+     * driver node, the key order, the quoting or a value type shows up as a different file. The remote case
+     * takes its fragment from a real reservation (RemoteChromeManager end to end); the local fragment is
+     * literal, and LocalChromeSessionLeaseTest pins that the manager returns exactly that entry.
+     *
+     * WHY THE LINE ENDINGS OF THE EXPECTATION ARE NORMALIZED: the writer always emits "\n", but a checkout with
+     * core.autocrlf=true turns the literals into "\r\n". Only the expectation is normalized, never the file.
+     */
+    public function testGeneratedYamlIsUnchangedByTheManagerBuiltMinkSession(): void
+    {
+        $expectedLocal = <<<'YAML'
+            # AUTO-GENERATED interactive run config - overwritten per run. Do not edit by hand.
+            imports:
+              - behat.yml
+            default:
+              extensions:
+                Behat\MinkExtension:
+                  sessions:
+                    CHROME_DEBUG_API:
+                      chrome:
+                        api_url: 'http://127.0.0.1:9201'
+                axenox\BDT\Behat\DatabaseFormatter\DatabaseFormatterExtension:
+                  browser:
+                    name: local-chrome
+                    config:
+                      port: 9201
+                      user_data_dir: profile\interactive9201
+                  run_uid: run-uid
+                  lane_id: run-uid_interactive1
+
+            YAML;
+        $expectedRemote = <<<'YAML'
+            # AUTO-GENERATED interactive run config - overwritten per run. Do not edit by hand.
+            imports:
+              - behat.yml
+            default:
+              extensions:
+                Behat\MinkExtension:
+                  sessions:
+                    CHROME_DEBUG_API:
+                      chrome:
+                        api_url: 'http://localhost:9405'
+                  base_url: 'http://localhost/exface/exface/'
+                axenox\BDT\Behat\DatabaseFormatter\DatabaseFormatterExtension:
+                  browser:
+                    name: azure-chrome
+                    config: {  }
+                  run_uid: run-uid
+                  lane_id: run-uid_interactive1
+
+            YAML;
+        $cases = [
+            'local' => [$this->localFragment(9201, 'profile\\interactive9201'), $expectedLocal],
+            'remote' => [$this->remoteFragment(), $expectedRemote]
+        ];
+
+        foreach ($cases as $label => [$fragment, $expected]) {
+            $path = tempnam(sys_get_temp_dir(), 'bdt_config_');
+            $this->assertNotFalse($path);
+            try {
+                GeneratedBehatConfig::write(
+                    $path,
+                    'behat.yml',
+                    'AUTO-GENERATED interactive run config - overwritten per run. Do not edit by hand.',
+                    GeneratedBehatConfig::buildExtensions($fragment, 'run-uid', 'run-uid_interactive1')
+                );
+                $this->assertSame(
+                    str_replace("\r\n", "\n", $expected),
+                    file_get_contents($path),
+                    'Generated YAML changed for the ' . $label . ' browser'
+                );
+            } finally {
+                unlink($path);
+            }
+        }
     }
 
     /**

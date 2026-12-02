@@ -408,7 +408,7 @@ class FailingReleaseLease implements BrowserLeaseInterface
 
     public function getConfigFragment(): BrowserConfigFragment
     {
-        return new BrowserConfigFragment('http://localhost:9405', 'http://app/', 'leased-chrome', []);
+        return new BrowserConfigFragment(['CHROME_DEBUG_API' => ['chrome' => ['api_url' => 'http://localhost:9405']]], 'http://app/', 'leased-chrome', []);
     }
 
     public function getConfigFileKey(): string

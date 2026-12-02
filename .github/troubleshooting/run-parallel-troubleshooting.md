@@ -702,7 +702,7 @@ processes before the next nightly run.
 ## Chrome was restarted (or the login replayed) although the browser was fine
 
 ### Symptom
-- Lane logs show repeated Chrome restarts / `recoverChrome()` runs on a run that otherwise looks
+- Lane logs show repeated Chrome restarts / `recoverBrowser()` runs on a run that otherwise looks
   healthy, often several lanes at once.
 - Steps fail with `Connection timeout: Empty read; connection dead?` while screenshots of the same
   step are still being captured — i.e. the browser was demonstrably alive.

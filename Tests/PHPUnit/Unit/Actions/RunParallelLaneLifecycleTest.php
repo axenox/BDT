@@ -296,7 +296,7 @@ class RecordingLaneLease implements BrowserLaneLeaseInterface
         if ($this->brokenFragment) {
             throw new RuntimeException('Simulated: lane config of lane ' . $this->lane . ' cannot be built');
         }
-        return new BrowserConfigFragment('http://127.0.0.1:1', null, 'phpunit', []);
+        return new BrowserConfigFragment(['CHROME_DEBUG_API' => ['chrome' => ['api_url' => 'http://127.0.0.1:1']]], null, 'phpunit', []);
     }
 
     public function getConfigFileKey(): string

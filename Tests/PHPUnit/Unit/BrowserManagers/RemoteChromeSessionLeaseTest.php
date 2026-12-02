@@ -95,7 +95,7 @@ class RemoteChromeSessionLeaseTest extends TestCase
         $this->assertSame('remote_' . $this->endpointHash(), $lease->getConfigFileKey());
         $this->assertSame('Reserved external Chrome at ' . self::ENDPOINT, $lease->describe());
         $fragment = $lease->getConfigFragment();
-        $this->assertSame(self::ENDPOINT, $fragment->getApiUrl());
+        $this->assertSame(['CHROME_DEBUG_API' => ['chrome' => ['api_url' => self::ENDPOINT]]], $fragment->getMinkSessions());
         $this->assertSame('http://app/', $fragment->getBaseUrl());
         $this->assertSame('azure-chrome', $fragment->getBrowserName());
         $this->assertSame([], $fragment->getBrowserConfig());
@@ -163,4 +163,3 @@ class RemoteChromeSessionLeaseTest extends TestCase
         $this->assertSame('remote_' . $this->endpointHash(), $this->reserve($this->manager())->getConfigFileKey());
     }
 }
-

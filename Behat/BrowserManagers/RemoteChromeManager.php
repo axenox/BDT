@@ -2,6 +2,7 @@
 namespace axenox\BDT\Behat\BrowserManagers;
 
 use axenox\BDT\Behat\Common\BdtPaths;
+use axenox\BDT\Behat\Common\Traits\ChromeMinkSessionTrait;
 use axenox\BDT\Behat\Common\Traits\CrossProcessLockTrait;
 use axenox\BDT\Exceptions\ConfigException;
 use exface\Core\Exceptions\RuntimeException;
@@ -38,6 +39,7 @@ use exface\Core\Exceptions\RuntimeException;
  */
 class RemoteChromeManager extends AbstractBrowserManager implements BrowserTabControlInterface
 {
+    use ChromeMinkSessionTrait;
     use CrossProcessLockTrait;
 
     private ?string $endpoint = null;
@@ -244,8 +246,8 @@ class RemoteChromeManager extends AbstractBrowserManager implements BrowserTabCo
     }
 
     /**
-     * Describes this attached browser for the generated Behat config: its endpoint, its base_url, its name
-     * and an EMPTY browser.config.
+     * Describes this attached browser for the generated Behat config: the Mink sessions for its normalized
+     * endpoint (buildMinkSessions()), its base_url, its name and an EMPTY browser.config.
      *
      * WHY THE CONFIG IS EMPTY BUT PRESENT: an attached browser has no per-run values, yet the key must be
      * written so it replaces the base config's local defaults (see GeneratedBehatConfig::buildExtensions()).
@@ -256,7 +258,7 @@ class RemoteChromeManager extends AbstractBrowserManager implements BrowserTabCo
     private function buildConfigFragment(): BrowserConfigFragment
     {
         return new BrowserConfigFragment(
-            ChromeDevToolsHttpClient::normalizeEndpoint($this->getApiUrl()),
+            self::buildMinkSessions(ChromeDevToolsHttpClient::normalizeEndpoint($this->getApiUrl())),
             $this->getBaseUrl(),
             $this->getBrowserName(),
             []

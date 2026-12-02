@@ -1,7 +1,7 @@
 <?php
 namespace axenox\BDT\Behat\Common\Traits;
 
-use axenox\BDT\Exceptions\ChromeHangException;
+use axenox\BDT\Exceptions\BrowserHangException;
 use PHPUnit\Framework\AssertionFailedError;
 use WebSocket\Exception\ExceptionInterface as WebSocketExceptionInterface;
 
@@ -19,8 +19,8 @@ trait CdpConnectionDetectorTrait
      *
      * Assertion messages and their wrappers can copy transport keywords from expected UI text.
      * Only causes below the deepest assertion may establish a connection failure. Without
-     * assertions, a bare ChromeHangException remains a recovery concern, not a connection match.
-     * A typed Chrome hang below an assertion is likewise considered only by recovery mode.
+     * assertions, a bare BrowserHangException remains a recovery concern, not a connection match.
+     * A typed browser hang below an assertion is likewise considered only by recovery mode.
      *
      * @param \Throwable $e The throwable to inspect.
      * @return bool True if the eligible causes indicate a lost or unavailable CDP connection.
@@ -33,14 +33,14 @@ trait CdpConnectionDetectorTrait
     /**
      * Preserves hang recovery without letting assertion wrappers request a browser restart.
      *
-     * A ChromeHangException anywhere in the cause chain requests recovery when no assertion exists. If an
+     * A BrowserHangException anywhere in the cause chain requests recovery when no assertion exists. If an
      * assertion is present, even that typed wrapper is ignored unless an eligible cause below
-     * the deepest assertion independently establishes a transport failure or Chrome hang.
+     * the deepest assertion independently establishes a transport failure or browser hang.
      *
      * @param \Throwable $e The throwable caught by a hook or step.
-     * @return bool True if the eligible causes require Chrome recovery.
+     * @return bool True if the eligible causes require browser recovery.
      */
-    private function requiresChromeRestart(\Throwable $e): bool
+    private function requiresBrowserRestart(\Throwable $e): bool
     {
         return $this->hasCdpCause($e, true);
     }
@@ -51,12 +51,12 @@ trait CdpConnectionDetectorTrait
      * Every assertion resets the accumulated verdict, discarding itself and all outer causes.
      * Walking to the end is essential: returning on a transport match could miss a deeper
      * assertion that invalidates it. After the last reset, only causes below the deepest
-     * assertion can contribute, including typed Chrome hangs without a transport keyword in
+     * assertion can contribute, including typed browser hangs without a transport keyword in
      * recovery mode only. Connection mode still requires a WebSocket type or transport message.
      *
      * Connection detection uses WebSocket types and transport messages in the eligible segment.
-     * Recovery additionally accepts a ChromeHangException anywhere in that segment. This
-     * intentionally changes behavior: a wrapped Chrome hang without an assertion now requests
+     * Recovery additionally accepts a BrowserHangException anywhere in that segment. This
+     * intentionally changes behavior: a wrapped browser hang without an assertion now requests
      * recovery too, rather than depending on a transport keyword in its wrapper.
      *
      * Known patterns and their sources:
@@ -73,7 +73,7 @@ trait CdpConnectionDetectorTrait
      *                                 connect time (transient at session start / after restart)
      *
      * @param \Throwable $e The thrown exception whose cause chain determines the result.
-     * @param bool $recoveryMode Includes typed Chrome hangs anywhere in the eligible segment.
+     * @param bool $recoveryMode Includes typed browser hangs anywhere in the eligible segment.
      * @return bool True if the eligible causes satisfy the requested detection mode.
      */
     private function hasCdpCause(\Throwable $e, bool $recoveryMode): bool
@@ -90,7 +90,7 @@ trait CdpConnectionDetectorTrait
 
             $msg = $current->getMessage();
             if ($current instanceof WebSocketExceptionInterface
-                || ($recoveryMode && $current instanceof ChromeHangException)
+                || ($recoveryMode && $current instanceof BrowserHangException)
                 || str_contains($msg, 'WebSocket')
                 || str_contains($msg, 'Connection refused')
                 || str_contains($msg, 'actively refused it')

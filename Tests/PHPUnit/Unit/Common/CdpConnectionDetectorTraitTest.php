@@ -2,7 +2,7 @@
 namespace axenox\BDT\Tests\PHPUnit\Unit\Common;
 
 use axenox\BDT\Behat\Common\Traits\CdpConnectionDetectorTrait;
-use axenox\BDT\Exceptions\ChromeHangException;
+use axenox\BDT\Exceptions\BrowserHangException;
 use exface\Core\Exceptions\RuntimeException;
 use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -11,7 +11,7 @@ use Throwable;
 use WebSocket\Exception\ConnectionClosedException;
 
 /**
- * Prevents expected UI text from restarting Chrome without hiding real transport causes.
+ * Prevents expected UI text from restarting the browser without hiding real transport causes.
  */
 class CdpConnectionDetectorTraitTest extends TestCase
 {
@@ -24,19 +24,19 @@ class CdpConnectionDetectorTraitTest extends TestCase
         $detector = $this->createDetector();
 
         self::assertSame($connectionError, $detector->detectsConnectionError($exception));
-        self::assertSame($restart, $detector->needsChromeRestart($exception));
+        self::assertSame($restart, $detector->needsBrowserRestart($exception));
     }
 
     /**
-     * Prevents an underlying Chrome hang from enabling connection retries instead of recovery.
+     * Prevents an underlying browser hang from enabling connection retries instead of recovery.
      */
-    public function testChromeHangBelowAssertionOnlyRequestsRecovery(): void
+    public function testBrowserHangBelowAssertionOnlyRequestsRecovery(): void
     {
         $detector = $this->createDetector();
-        $exception = new AssertionFailedError('Browser check failed', 0, new ChromeHangException('Chrome stalled'));
+        $exception = new AssertionFailedError('Browser check failed', 0, new BrowserHangException('Browser stalled'));
 
         self::assertFalse($detector->detectsConnectionError($exception));
-        self::assertTrue($detector->needsChromeRestart($exception));
+        self::assertTrue($detector->needsBrowserRestart($exception));
     }
 
     /**
@@ -56,8 +56,8 @@ class CdpConnectionDetectorTraitTest extends TestCase
             false,
             false
         ];
-        yield 'outer Chrome hang cannot override assertion' => [
-            new ChromeHangException('Chrome stalled', null, new AssertionFailedError('Missing label')),
+        yield 'outer browser hang cannot override assertion' => [
+            new BrowserHangException('Browser stalled', null, new AssertionFailedError('Missing label')),
             false,
             false
         ];
@@ -79,7 +79,7 @@ class CdpConnectionDetectorTraitTest extends TestCase
             new AssertionFailedError(
                 'Outer expectation',
                 0,
-                new ChromeHangException('WebSocket interrupted', null, new AssertionFailedError('Inner expectation'))
+                new BrowserHangException('WebSocket interrupted', null, new AssertionFailedError('Inner expectation'))
             ),
             false,
             false
@@ -100,13 +100,13 @@ class CdpConnectionDetectorTraitTest extends TestCase
             true,
             true
         ];
-        yield 'no assertion and top-level Chrome hang remains recovery-only' => [
-            new ChromeHangException('Chrome stalled'),
+        yield 'no assertion and top-level browser hang remains recovery-only' => [
+            new BrowserHangException('Browser stalled'),
             false,
             true
         ];
-        yield 'no assertion and wrapped Chrome hang requests recovery only' => [
-            new RuntimeException('Browser operation failed', null, new ChromeHangException('Chrome stalled')),
+        yield 'no assertion and wrapped browser hang requests recovery only' => [
+            new RuntimeException('Browser operation failed', null, new BrowserHangException('Browser stalled')),
             false,
             true
         ];
@@ -142,7 +142,7 @@ class CdpConnectionDetectorTraitTest extends TestCase
         return new class {
             use CdpConnectionDetectorTrait {
                 isCdpConnectionError as public detectsConnectionError;
-                requiresChromeRestart as public needsChromeRestart;
+                requiresBrowserRestart as public needsBrowserRestart;
             }
         };
     }

@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * Covers which start() results end up in the start history.
  *
- * WHY: the history feeds the Chrome section of the run record. Reusing an already running browser is
+ * WHY: the history feeds the browser_info column of the run record. Reusing an already running browser is
  * not a start; recording it would show a phantom 0 ms start in the report.
  */
 class AbstractBrowserManagerStartHistoryTest extends TestCase
@@ -41,7 +41,7 @@ class AbstractBrowserManagerStartHistoryTest extends TestCase
     }
 
     /**
-     * chrome_info must tell which named browser a run used; legacy managers record NULL.
+     * browser_info must tell which named browser a run used; legacy managers record NULL.
      */
     public function testHistoryEntryNamesTheBrowserDefinition(): void
     {

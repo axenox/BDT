@@ -38,7 +38,7 @@ class BrowserSessionLeaseTest extends TestCase
                 LoggerInterface::ERROR
             );
         $lease = new BrowserSessionLease(
-            new BrowserConfigFragment('http://127.0.0.1:9201', null, 'local-chrome', []),
+            new BrowserConfigFragment(['CHROME_DEBUG_API' => ['chrome' => ['api_url' => 'http://127.0.0.1:9201']]], null, 'local-chrome', []),
             '9201',
             'phpunit session',
             [
@@ -84,7 +84,7 @@ class BrowserSessionLeaseTest extends TestCase
                 LoggerInterface::ERROR
             );
         $session = new BrowserSessionLease(
-            new BrowserConfigFragment('http://127.0.0.1:9251', null, 'local-chrome', []),
+            new BrowserConfigFragment(['CHROME_DEBUG_API' => ['chrome' => ['api_url' => 'http://127.0.0.1:9251']]], null, 'local-chrome', []),
             '9251',
             'port 9251',
             [],
