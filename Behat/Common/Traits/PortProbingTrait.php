@@ -70,7 +70,7 @@ trait PortProbingTrait
      *
      * @param string $behatConfig     Absolute path to the base behat.yml (locates the override file)
      * @param string $overrideYamlKey Key to read from bdt_parallel.yml (e.g. 'port_band_interactive')
-     * @param string $fallbackBand    Band used when the override file has no such key (e.g. '9201-9251')
+     * @param string $fallbackBand    Band used when the override file has no such key (e.g. '9201-9250')
      * @param string $fallbackSource  Human-readable origin of the fallback, for the log line
      * @return int[] [startPort, endPort]
      */

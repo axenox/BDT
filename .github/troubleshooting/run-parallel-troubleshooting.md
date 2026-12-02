@@ -27,6 +27,7 @@ Each entry has four parts:
 | Two parallel runs started close together: features of one run show up under the other run, or a lane uses the other run's browser port | [Two parallel runs shared their lane configs](#two-parallel-runs-shared-their-lane-configs) |
 | A long parallel run loses its browsers when another run starts (`Reaped abandoned Chrome PID ...` in the other run's log) | [The startup sweep reaped the browser of a long run](#the-startup-sweep-reaped-the-browser-of-a-long-run) |
 | The nightly scheduled run fails at once with `Command "vendor/bin/action axenox.BDT:Behat init" not allowed in CLI queue "axenox.BDT.BEHAT_TASKS"!` | [The scheduled task's "Behat init" was refused by the test queue](#the-scheduled-tasks-behat-init-was-refused-by-the-test-queue) |
+| RunParallel stops at once with `Required configuration key "PARALLEL.MAX_WORKERS" not found!` | [RunParallel stopped because PARALLEL.MAX_WORKERS was not configured](#runparallel-stopped-because-parallelmax_workers-was-not-configured) |
 | A run is refused at start with "cannot be re-run from the Test Runs console" | [Consoles and the test queue only accept the BDT's own commands](#consoles-and-the-test-queue-only-accept-the-bdts-own-commands) |
 | "No feature/scenario matched the requested scope/tags - nothing was run." | [An empty scope reported success](#an-empty-scope-reported-success) |
 | Rerun starts `--tags="A&amp;&amp;B"` and ends as "no feature files matched ... Nothing to run" | [Rerun button sends HTML-encoded values](#rerun-button-sends-html-encoded-values) |
@@ -1061,3 +1062,24 @@ before.
 
 **How to recognize it:** the `Removed abandoned profile dir` lines name folders `<run_uid>_lane<N>`; compare
 the run UID with the runs that were active at that time on the Test Runs page.
+
+## RunParallel stopped because PARALLEL.MAX_WORKERS was not configured
+
+**Symptom:** A parallel run stopped at once, before any lane started, with
+`Required configuration key "PARALLEL.MAX_WORKERS" not found!`. This happens on an installation whose
+configuration does not contain this key (for example a configuration layer that replaced the app config
+without listing every key).
+
+**Cause:** RunParallel read the maximum number of workers directly and did not check first whether the key
+exists. A missing key is an error in the configuration reader, so the whole run stopped instead of using a
+sensible default.
+
+**What the code does now:** a missing `PARALLEL.MAX_WORKERS` means 4 workers - the same value the app ships
+in `Config/axenox.BDT.config.json`. This follows the same rule as `PARALLEL.WORKER_TIMEOUT_SECONDS`:
+missing = default; both are read in one place (`BdtConfig::resolveMaxWorkers()` and
+`BdtConfig::resolveWorkerTimeout()`). A value that is present but smaller than 1 is still refused with
+`PARALLEL.MAX_WORKERS must be >= 1, got ...`, because that is a real configuration mistake.
+
+**How to recognize it:** the startup banner shows up to 4 workers although nobody configured
+`PARALLEL.MAX_WORKERS`. If a run is limited to fewer lanes than expected, check whether the key is missing
+before looking elsewhere.

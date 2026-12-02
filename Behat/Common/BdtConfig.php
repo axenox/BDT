@@ -2,6 +2,7 @@
 namespace axenox\BDT\Behat\Common;
 
 use axenox\BDT\BDTApp;
+use exface\Core\Exceptions\RuntimeException;
 use exface\Core\Interfaces\WorkbenchInterface;
 
 /**
@@ -41,6 +42,19 @@ final class BdtConfig
     public const DEFAULT_WORKER_TIMEOUT_SECONDS = 1800;
 
     /**
+     * Lane ceiling of RunParallel; also named in its startup banner ("limited by PARALLEL.MAX_WORKERS=...").
+     */
+    public const PARALLEL_MAX_WORKERS = 'PARALLEL.MAX_WORKERS';
+
+    /**
+     * Lane ceiling used when PARALLEL.MAX_WORKERS is not configured at all.
+     *
+     * WHY 4: equal to the value shipped in Config/axenox.BDT.config.json, so an installation whose config
+     * layers lack the key behaves like a stock one.
+     */
+    public const DEFAULT_MAX_WORKERS = 4;
+
+    /**
      * Resolves the wall-clock timeout of one Behat process - the ONE meaning of PARALLEL.WORKER_TIMEOUT_SECONDS.
      *
      * WHY ONE RESOLVER: see the class docblock - two readers had drifted into opposite meanings of 0.
@@ -65,5 +79,35 @@ final class BdtConfig
         }
         $seconds = (float) $cfg->getOption(self::PARALLEL_WORKER_TIMEOUT_SECONDS);
         return $seconds > 0 ? $seconds : null;
+    }
+
+    /**
+     * Resolves the RunParallel lane ceiling - the ONE meaning of PARALLEL.MAX_WORKERS.
+     *
+     * WHY CONFIG-DRIVEN: the sensible parallelism level depends on the host (CPU/RAM, number of browser
+     * instances it can host), so ops tune it without code changes. There is deliberately NO user-pool
+     * ceiling - users are provisioned per role at run-time, so the real cap is this value vs. the number
+     * of features.
+     *
+     * WHY hasOption() FIRST: getOption() on a key no config layer defines throws instead of returning a
+     * value, so a missing key aborted the whole parallel run with a generic config error. Absent now means
+     * DEFAULT_MAX_WORKERS (same pattern as resolveWorkerTimeout()); a present value below 1 is a real
+     * operator error and still fails loudly instead of silently running with some other count.
+     *
+     * @param WorkbenchInterface $workbench Workbench whose BDT app config is read
+     * @return int Maximum number of concurrent lanes, at least 1
+     * @throws RuntimeException if the key is present but below 1
+     */
+    public static function resolveMaxWorkers(WorkbenchInterface $workbench): int
+    {
+        $cfg = $workbench->getApp(BDTApp::APP_ALIAS)->getConfig();
+        if (! $cfg->hasOption(self::PARALLEL_MAX_WORKERS)) {
+            return self::DEFAULT_MAX_WORKERS;
+        }
+        $max = (int) $cfg->getOption(self::PARALLEL_MAX_WORKERS);
+        if ($max < 1) {
+            throw new RuntimeException(self::PARALLEL_MAX_WORKERS . ' must be >= 1, got ' . $max);
+        }
+        return $max;
     }
 }
