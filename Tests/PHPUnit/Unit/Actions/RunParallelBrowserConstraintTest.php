@@ -5,13 +5,17 @@ use axenox\BDT\BDTApp;
 use axenox\BDT\Actions\RunParallel;
 use axenox\BDT\Behat\BrowserManagers\LocalChromeManager;
 use axenox\BDT\Behat\BrowserManagers\RemoteChromeManager;
+use axenox\BDT\Behat\Common\BdtConfig;
 use axenox\BDT\Behat\Common\RunConstraintPresenter;
 use axenox\BDT\Behat\Common\RunLifecycle;
+use axenox\BDT\Exceptions\ConfigException;
 use axenox\BDT\Exceptions\RunConstraintException;
+use axenox\BDT\Tests\PHPUnit\Unit\ScopedAppConfigFixtureTrait;
 use exface\Core\CommonLogic\Workbench;
 use exface\Core\Interfaces\DataSources\DataTransactionInterface;
 use exface\Core\Interfaces\Tasks\TaskInterface;
 use exface\Core\Interfaces\WorkbenchInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -21,13 +25,16 @@ use PHPUnit\Framework\TestCase;
  * The refusal must come before the run row is created (no row to close as failed), must be a constraint (the
  * web console shows a message, the command line still fails) and must tell the tester what to use instead.
  *
- * The workbench is a real, unstarted one with the browser definitions set in memory. The base config is a
+ * The workbench is a real, unstarted one whose BDT app config is the shipped config plus the test's settings
+ * as installation scope (see workbench()). The base config is a
  * throwaway behat.yml in the REAL installation root (RunScope refuses one anywhere else) that imports a suite
  * from a temporary directory; nothing is ever started. PHPUnit runs on the command line, so the constraint
  * escapes perform() as it would from `vendor/bin/action`.
  */
 class RunParallelBrowserConstraintTest extends TestCase
 {
+    use ScopedAppConfigFixtureTrait;
+
     private const CONFIG_PREFIX = 'behat_phpunit_parallel_';
     private const LEFTOVER_MIN_AGE_SECONDS = 3600;
 
@@ -65,10 +72,11 @@ class RunParallelBrowserConstraintTest extends TestCase
     }
 
     /**
-     * Removes this test's files, failed or not.
+     * Removes this test's files and temporary config scope files, failed or not.
      */
     protected function tearDown(): void
     {
+        $this->removeScopeFiles();
         @unlink($this->behatConfig);
         @unlink($this->suiteDir . DIRECTORY_SEPARATOR . 'suites.yml');
         @rmdir($this->suiteDir . DIRECTORY_SEPARATOR . 'features');
@@ -84,14 +92,23 @@ class RunParallelBrowserConstraintTest extends TestCase
     }
 
     /**
-     * A real workbench whose browser definitions are the given ones, in memory only.
+     * A real workbench whose BDT app config is the shipped config plus the given browsers (and any extra
+     * options) as INSTALLATION scope.
+     *
+     * WHY A SCOPE FILE AND NOT setOption(): the browser selection asks whether an OPERATOR set BROWSER.*, which
+     * core answers from the installation config FILE. In-memory options are invisible to that check, so the
+     * developer's own installation config could decide which path these tests take.
+     *
+     * @param array<string,mixed> $extra Further installation-scope options, e.g. a broken setting under test
      */
-    private function workbench(string $default, array $definitions): WorkbenchInterface
+    private function workbench(string $default, array $definitions, array $extra = []): WorkbenchInterface
     {
         $workbench = self::newWorkbench();
-        $config = $workbench->getApp(BDTApp::APP_ALIAS)->getConfig();
-        $config->setOption('BROWSER.DEFAULT', $default);
-        $config->setOption('BROWSER.DEFINITIONS', $definitions);
+        $this->injectScopedAppConfig(
+            $workbench,
+            BDTApp::APP_ALIAS,
+            array_merge(['BROWSER.DEFAULT' => $default, 'BROWSER.DEFINITIONS' => $definitions], $extra)
+        );
         return $workbench;
     }
 
@@ -193,6 +210,36 @@ class RunParallelBrowserConstraintTest extends TestCase
             "\n===== NOT RUN: " . $error->getMessage() . " =====\n",
             RunConstraintPresenter::present($error, null, false)
         );
+    }
+
+    /**
+     * A broken orchestration setting is refused before the lane set or the run row exist. The timeouts used to
+     * be read inside runFleet() and PARALLEL.MAX_WORKERS after the lane set was opened, so a typo opened a run
+     * and reserved lanes before it failed.
+     */
+    #[DataProvider('brokenParallelSettings')]
+    public function testABrokenSettingIsRefusedBeforeTheRunRow(string $key, $value, string $message): void
+    {
+        $workbench = $this->workbench('local-chrome', ['local-chrome' => self::local()], [$key => $value]);
+
+        [$action, $error] = $this->perform($workbench, []);
+
+        $this->assertInstanceOf(ConfigException::class, $error);
+        $this->assertStringStartsWith($message, $error->getMessage());
+        $this->assertNoRunRow($action);
+    }
+
+    /**
+     * Every config value RunParallel resolves at run start, each with a value it must refuse.
+     */
+    public static function brokenParallelSettings(): array
+    {
+        $timeout = ' must be a number of seconds';
+        return [
+            'per-feature timeout' => [BdtConfig::PARALLEL_WORKER_TIMEOUT_SECONDS, '72OO', 'App config ' . BdtConfig::PARALLEL_WORKER_TIMEOUT_SECONDS . $timeout],
+            'idle timeout' => [BdtConfig::PARALLEL_WORKER_IDLE_TIMEOUT_SECONDS, '6OO', 'App config ' . BdtConfig::PARALLEL_WORKER_IDLE_TIMEOUT_SECONDS . $timeout],
+            'max workers below 1' => [BdtConfig::PARALLEL_MAX_WORKERS, 0, BdtConfig::PARALLEL_MAX_WORKERS . ' must be >= 1'],
+        ];
     }
 
     /**

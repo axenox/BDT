@@ -1,7 +1,8 @@
 <?php
 namespace axenox\BDT\Tests\PHPUnit\Unit\Common;
 
-use axenox\BDT\BDTApp;
+use axenox\BDT\Behat\Common\BdtConfig;
+use axenox\BDT\Behat\Common\ConfigSetting;
 use axenox\BDT\Behat\Common\ConsoleCommandPolicy;
 use axenox\BDT\Behat\Common\RunOptions;
 use axenox\BDT\Behat\Common\RunScope;
@@ -70,9 +71,6 @@ class RunScopeTest extends TestCase
     protected function setUp(): void
     {
         $this->workbench = self::newWorkbench();
-        // The shipped or installation value of PARALLEL.BEHAT_CONFIG must not steer the resolution under
-        // test; an empty value means "the behat.yml of the given root".
-        $this->workbench->getApp(BDTApp::APP_ALIAS)->getConfig()->setOption('PARALLEL.BEHAT_CONFIG', '');
         $this->root = $this->workbench->filemanager()->getPathToVendorFolder() . DIRECTORY_SEPARATOR . self::FIXTURE_PREFIX . bin2hex(random_bytes(6));
         try {
             mkdir($this->root . DIRECTORY_SEPARATOR . 'alpha', 0777, true);
@@ -181,7 +179,7 @@ class RunScopeTest extends TestCase
     {
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Run `vendor/bin/action axenox.BDT:Behat init` first');
-        $this->scope()->resolveBehatConfig(null, $this->root . DIRECTORY_SEPARATOR . 'alpha');
+        $this->scope()->resolveBehatConfig(null, $this->root . DIRECTORY_SEPARATOR . 'alpha', self::noConfiguredBaseConfig());
     }
 
     /**
@@ -189,9 +187,33 @@ class RunScopeTest extends TestCase
      */
     public function testExistingRootConfigIsResolvedWithoutInit(): void
     {
-        $path = $this->scope()->resolveBehatConfig(null, $this->root);
+        $path = $this->scope()->resolveBehatConfig(null, $this->root, self::noConfiguredBaseConfig());
 
         $this->assertSame(realpath($this->root . DIRECTORY_SEPARATOR . 'behat.yml'), realpath($path));
+    }
+
+    /**
+     * The app-config setting is used when --behat_config is absent, and an explicit option still wins over it.
+     *
+     * WHY: the key choice is BdtConfig::resolveBehatConfigSetting()'s (its order is pinned in
+     * SharedRunInputsTest) and the action hands its result in; this pins that RunScope uses it and keeps the
+     * option's precedence. No app config is involved - RunScope no longer reads the key itself.
+     */
+    public function testConfiguredSettingIsUsedOnlyWithoutAnExplicitOption(): void
+    {
+        file_put_contents($this->root . DIRECTORY_SEPARATOR . 'run.yml', "imports:\n  - suites.yml\n");
+        $configured = new ConfigSetting('run.yml', BdtConfig::RUN_BEHAT_CONFIG);
+
+        $this->assertSame(realpath($this->root . DIRECTORY_SEPARATOR . 'run.yml'), realpath($this->scope()->resolveBehatConfig(null, $this->root, $configured)));
+        $this->assertSame(realpath($this->root . DIRECTORY_SEPARATOR . 'behat.yml'), realpath($this->scope()->resolveBehatConfig('behat.yml', $this->root, $configured)));
+    }
+
+    /**
+     * The base-config setting of an installation that configures none, i.e. "use the root behat.yml".
+     */
+    private static function noConfiguredBaseConfig(): ConfigSetting
+    {
+        return new ConfigSetting(null, null);
     }
 
     /**

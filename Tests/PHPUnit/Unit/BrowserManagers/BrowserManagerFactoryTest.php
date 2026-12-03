@@ -7,7 +7,7 @@ use axenox\BDT\Behat\BrowserManagers\RemoteChromeManager;
 use axenox\BDT\Behat\Common\XdebugState;
 use axenox\BDT\Exceptions\ConfigException;
 use axenox\BDT\Exceptions\RunConstraintException;
-use exface\Core\CommonLogic\Configuration;
+use axenox\BDT\Tests\PHPUnit\Unit\ScopedAppConfigFixtureTrait;
 use exface\Core\CommonLogic\UxonObject;
 use exface\Core\Exceptions\UxonMapError;
 use exface\Core\Exceptions\RuntimeException;
@@ -33,11 +33,12 @@ use PHPUnit\Framework\TestCase;
  */
 class BrowserManagerFactoryTest extends TestCase
 {
+    use ScopedAppConfigFixtureTrait;
+
     private const LOCAL = '\\axenox\\BDT\\Behat\\BrowserManagers\\LocalChromeManager';
     private const REMOTE = '\\axenox\\BDT\\Behat\\BrowserManagers\\RemoteChromeManager';
     // Legacy fixture with no class configured: the endpoint/local selection rule applies.
     private const LEGACY_UNSET = ['BROWSER.MANAGER' => ''];
-    private array $scopeFiles = [];
 
     /**
      * Resets the once-per-process warning flag so every test starts as a fresh process would.
@@ -58,11 +59,7 @@ class BrowserManagerFactoryTest extends TestCase
      */
     protected function tearDown(): void
     {
-        foreach ($this->scopeFiles as $path) {
-            if (is_file($path) && ! unlink($path)) {
-                throw new RuntimeException('Cannot remove temporary configuration file: ' . $path);
-            }
-        }
+        $this->removeScopeFiles();
     }
 
     /**
@@ -104,34 +101,12 @@ class BrowserManagerFactoryTest extends TestCase
     private function workbenchWithShippedConfig(array $overrides, LoggerInterface $logger, ?array $userOverrides = null): WorkbenchInterface
     {
         $workbench = $this->createStub(WorkbenchInterface::class);
-        $config = new Configuration($workbench);
-        $configPath = dirname(__DIR__, 4) . DIRECTORY_SEPARATOR . 'Config' . DIRECTORY_SEPARATOR . 'axenox.BDT.config.json';
-        $config->loadConfigFile($configPath);
-        $config->loadConfigFile($this->createScopeFile($overrides), AppInterface::CONFIG_SCOPE_INSTALLATION);
-        if ($userOverrides !== null) {
-            $config->loadConfigFile($this->createScopeFile($userOverrides), AppInterface::CONFIG_SCOPE_USER);
-        }
+        $config = $this->loadScopedAppConfig($workbench, $overrides, $userOverrides);
         $app = $this->createStub(AppInterface::class);
         $app->method('getConfig')->willReturn($config);
         $workbench->method('getApp')->willReturn($app);
         $workbench->method('getLogger')->willReturn($logger);
         return $workbench;
-    }
-
-    /**
-     * Gives core a real scope file because in-memory loadConfigUxon() discards layer provenance.
-     */
-    private function createScopeFile(array $options): string
-    {
-        $path = tempnam(sys_get_temp_dir(), 'bdt_config_');
-        if ($path === false) {
-            throw new RuntimeException('Cannot create temporary configuration file.');
-        }
-        $this->scopeFiles[] = $path;
-        if (file_put_contents($path, json_encode($options, JSON_THROW_ON_ERROR)) === false) {
-            throw new RuntimeException('Cannot write temporary configuration file: ' . $path);
-        }
-        return $path;
     }
 
     /**

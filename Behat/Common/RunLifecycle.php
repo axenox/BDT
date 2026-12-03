@@ -153,6 +153,26 @@ class RunLifecycle
     }
 
     /**
+     * Writes one "use <new key>" line to the run summary for every setting that came from a legacy key.
+     *
+     * WHY HERE: the settings are resolved before the run row exists (so a broken value stops the run while
+     * nothing is reserved), but the run log only exists from open() on. Both actions report the same legacy
+     * keys, so the reporting lives next to the log they both own, in one wording (ConfigSetting::getLegacyHint()).
+     *
+     * @param ConfigSetting|null ...$settings Settings the run actually used; NULL entries (unused) are skipped
+     */
+    public function logLegacySettings(?ConfigSetting ...$settings): void
+    {
+        $this->assertOpened(__FUNCTION__);
+        foreach ($settings as $setting) {
+            $hint = $setting === null ? null : $setting->getLegacyHint();
+            if ($hint !== null) {
+                $this->runLog->addLine($hint, 1, 'Run summary');
+            }
+        }
+    }
+
+    /**
      * Refuses to hand out run-bound values before the run row exists.
      *
      * WHY IT THROWS: before open() there is no UID and no log. Without this guard appendRunUid() would stamp

@@ -408,15 +408,42 @@ progress**. Because a worker now runs exactly one feature, this bounds a single 
 the one feature that hung instead of aborting everything a lane had left to do. Set to `0` (or a
 negative value) to disable.
 
-The key has **one** resolver, `BdtConfig::resolveWorkerTimeout()`, used by RunParallel (per worker) and
-by RunTest (for its single Behat process): absent = 1800 s, positive = that many seconds, `<= 0` =
-disabled. Never read the key anywhere else — RunTest once turned `0` into 1800 s with `?:`.
+The key has **one** resolver, `BdtConfig::resolveWorkerTimeout()`, and is RunParallel's alone (per
+feature): absent = 1800 s, positive = that many seconds, `<= 0` = disabled. Never read the key anywhere
+else — RunTest once turned `0` into 1800 s with `?:`.
+
+RunTest's whole-run ceiling is a separate key, `RUN_TEST.TIMEOUT_SECONDS`, resolved by
+`BdtConfig::resolveRunTestTimeout()` with the same value meaning. One key could not serve both "one
+feature" and "a whole interactive selection". For backward compatibility RunTest still honours
+`PARALLEL.WORKER_TIMEOUT_SECONDS` when an operator set it (installation or user scope) and did not set
+`RUN_TEST.TIMEOUT_SECONDS` — checked with `BdtConfig::isSetByOperator()`, because the shipped
+`RUN_TEST.TIMEOUT_SECONDS` is always present and a plain `hasOption()` would hide the operator's legacy
+`0`. The run log then names the new key. This legacy fallback is temporary — it is removed once every
+installation sets `RUN_TEST.TIMEOUT_SECONDS` through the deployer config. A value of any timeout key that is
+not a number (typo, empty string, `null`, `true`/`false`) is refused with a `ConfigException` naming the key
+(it used to become `0`, i.e. "disabled", or `1` s for `true`).
+
+Key naming convention (documented on `BdtConfig`): `RUN.*` = shared by RunTest and RunParallel,
+`RUN_TEST.*` = RunTest only, `PARALLEL.*` = RunParallel only.
+
+**Invariant — every setting is resolved at run start.** Both actions resolve all app-config values a run
+needs right next to `RunScope::resolveBehatConfig()`, before any test-user slot, run row, lane set, port or
+browser exists: RunTest the base-config setting and `RUN_TEST.TIMEOUT_SECONDS`; RunParallel the base-config
+setting, both timeouts and `PARALLEL.MAX_WORKERS`. Each resolver returns a `ConfigSetting` (value + source
+key); the values are passed on (`runFleet()` takes both timeouts) and never read again. A broken value throws
+`ConfigException` naming the key while there is nothing to clean up. A legacy key that supplied a value is
+reported once in the run log (`RunLifecycle::logLegacySettings()`) right after the run row exists. Do not add
+a config read inside the run — resolve it at the start and pass it on.
 
 Trade-off of `0`: the fleet is still protected by its idle timeout (below), but RunTest has no idle
 timeout. With `0` a hung RunTest keeps its port, its test-user slot and its run row until it is killed by
 hand.
 
 ### Idle timeout — `PARALLEL.WORKER_IDLE_TIMEOUT_SECONDS`, default 600 s
+
+Resolved by `BdtConfig::resolveWorkerIdleTimeout()` with the same value rule as the other timeouts
+(absent = 600 s, positive = seconds, `<= 0` = disabled, non-numeric = refused). RunParallel has no reader
+of its own any more — its private one silently turned a typo into "disabled".
 
 **Deliberately not Symfony's `setIdleTimeout()`.** Symfony's idle timer resets only on process
 *output*. But a long `works as expected` step emits **no stdout at all** while it runs — it only
@@ -728,7 +755,7 @@ keep running (10) / stalled (102).
 | `--tags` | one of three | Behat tag expression, e.g. `@Status::Ready` |
 | `--feature` | one of three | Single feature file or directory. May be combined with `--suite`; must lie inside that suite |
 | `--suite` | one of three | Named Behat suite. May be combined with `--feature` |
-| `--behat_config` | no | Base `behat.yml` the lanes import. Defaults to the installation-root file |
+| `--behat_config` | no | Base `behat.yml` the lanes import. Defaults to `RUN.BEHAT_CONFIG`, then legacy `PARALLEL.BEHAT_CONFIG`, then the installation-root file |
 | `--browser` | no | Name of a browser from `BROWSER.DEFINITIONS`. Default: `BROWSER.DEFAULT`. Recorded in the rerun command only when given |
 
 > The coordinator lifetime is **not** a CLI option — it arrives only via the `EXFACE_TASK_TIMEOUT_SECONDS`
@@ -740,8 +767,10 @@ keep running (10) / stalled (102).
 |---|---|---|
 | `PARALLEL.MAX_WORKERS` | `4` (optional, ≥1; a value below 1 is refused) | Lane ceiling. Read by `BdtConfig::resolveMaxWorkers()` |
 | `TEST_USER.INTERACTIVE_SLOTS` | `10` (integer ≥ 1; anything else is refused) | Size of the pool of interactive test-user slots: the maximum number of concurrent RunTest runs and of distinct `<TEST_USER.USERNAME>_interactive<slot>` users |
-| `PARALLEL.WORKER_TIMEOUT_SECONDS` | 1800 | Total wall-clock ceiling per feature (RunParallel) and per run (RunTest). `0` or negative disables, for both. Trade-off: the fleet is still protected by its idle timeout, but RunTest has none - with `0` a hung RunTest keeps its port, test-user slot and run row until it is killed by hand |
-| `PARALLEL.WORKER_IDLE_TIMEOUT_SECONDS` | 600 | Idle ceiling per feature. `0` disables |
+| `PARALLEL.WORKER_TIMEOUT_SECONDS` | 1800 (shipped: 7200) | Total wall-clock ceiling per feature (RunParallel). `0` or negative disables; the fleet is still protected by its idle timeout. RunTest reads it only as a legacy fallback when an operator set it and `RUN_TEST.TIMEOUT_SECONDS` is not operator-set |
+| `RUN_TEST.TIMEOUT_SECONDS` | 1800 (shipped: 7200) | Total wall-clock ceiling of one whole RunTest run. `0` or negative disables. Trade-off: RunTest has no idle timeout - with `0` a hung RunTest keeps its port, test-user slot and run row until it is killed by hand |
+| `RUN.BEHAT_CONFIG` | not shipped (= installation-root `behat.yml`) | Base `behat.yml` for RunTest and RunParallel when `--behat_config` is not given; must be in the installation root and must be a string. Resolved by `BdtConfig::resolveBehatConfigSetting()`: operator-set `RUN.BEHAT_CONFIG` > operator-set legacy `PARALLEL.BEHAT_CONFIG` > shipped value. The legacy fallback is temporary |
+| `PARALLEL.WORKER_IDLE_TIMEOUT_SECONDS` | 600 | Idle ceiling per feature. `0` disables; a non-number is refused. Read by `BdtConfig::resolveWorkerIdleTimeout()` |
 | `BROWSER.DEFAULT` | `local-chrome` | Name of the `BROWSER.DEFINITIONS` entry used when `--browser` is not given. Naming a missing entry is a ConfigException |
 | `BROWSER.DEFINITIONS` | `local-chrome`: local manager, executable, headless `true` and port bands | Named browsers. Each entry: `manager` (class) and `config` (its UXON: `executable`, `headless`, `port_band_interactive`, `port_band_scheduled` for the local manager). Names match `^[a-z0-9][a-z0-9_-]*$`. Only the selected entry is validated. A higher scope replaces the whole object - list every browser. RunParallel requires an entry whose manager supports parallel lanes (`SupportsParallelLanesInterface`) |
 
