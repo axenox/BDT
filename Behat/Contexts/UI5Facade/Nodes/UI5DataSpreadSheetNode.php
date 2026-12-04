@@ -2,6 +2,7 @@
 
 namespace axenox\BDT\Behat\Contexts\UI5Facade\Nodes;
 
+use axenox\BDT\Behat\Contexts\UI5Facade\JExcelElementId;
 use Behat\Mink\Element\NodeElement;
 use exface\Core\Exceptions\RuntimeException;
 use exface\Core\Interfaces\WidgetInterface;
@@ -21,7 +22,6 @@ use exface\Core\Interfaces\WidgetInterface;
  */
 class UI5DataSpreadSheetNode extends UI5DataTableNode
 {
-    private const JEXCEL_ID_SUFFIX = '_jexcel';
     private ?string $spreadsheetElementId = null;
     private ?string $loadedRowCountSourceId = null;
 
@@ -37,7 +37,7 @@ class UI5DataSpreadSheetNode extends UI5DataTableNode
     public function getWidget(): WidgetInterface
     {
         if ($this->widget === null) {
-            $this->widget = $this->getWidgetFromElementId($this->getFacadeElementId());
+            $this->widget = $this->getWidgetFromElementId(JExcelElementId::toControlId($this->getElementId()));
         }
         return $this->widget;
     }
@@ -551,22 +551,6 @@ JS
             throw new RuntimeException('Cannot select a DataSpreadSheet row because no columns are rendered.');
         }
         return max($coordinates);
-    }
-
-    /**
-     * Converts the inner renderer id to the UI5 control and widget-model id.
-     *
-     * WHY ONE NORMALIZER: model lookup, renderer candidates and busy-state lookup must agree on
-     * where the `_jexcel` suffix ends instead of each stripping it independently.
-     *
-     * @return string
-     */
-    private function getFacadeElementId(): string
-    {
-        $elementId = $this->getElementId();
-        return substr($elementId, -strlen(self::JEXCEL_ID_SUFFIX)) === self::JEXCEL_ID_SUFFIX
-            ? substr($elementId, 0, -strlen(self::JEXCEL_ID_SUFFIX))
-            : $elementId;
     }
 
     /**
