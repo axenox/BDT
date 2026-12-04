@@ -6,7 +6,9 @@ use axenox\BDT\Behat\Contexts\UI5Facade\UI5FacadeNodeFactory;
 use axenox\bdt\Behat\DatabaseFormatter\SubstepResult;
 use axenox\BDT\DataTypes\StepStatusDataType;
 use axenox\BDT\Exceptions\BrowserHangException;
+use axenox\BDT\Interfaces\FacadeNodeInterface;
 use axenox\BDT\Interfaces\TestResultInterface;
+use exface\Core\Exceptions\RuntimeException;
 use exface\Core\Facades\ConsoleFacade\CliOutputPrinter;
 use exface\Core\Interfaces\Debug\LogBookInterface;
 use exface\Core\Interfaces\WidgetInterface;
@@ -110,6 +112,15 @@ class UI5ContainerNode extends UI5AbstractNode
         return $failed ? SubstepResult::createFailed(null, $logbook) : SubstepResult::createPassed($logbook);
     }
 
+    /**
+     * Validates one child while distinguishing hidden, empty and differently rooted UI5 widgets.
+     *
+     * Runtime-hidden children are skipped, and containers without a rendered root are checked only
+     * when their descendants have canonical or resolvable alternate roots.
+     * Non-container nodes may resolve an alternate root before empty-control detection.
+     * Otherwise rendering is allowed to settle before a missing element is reported explicitly,
+     * so absent content cannot be mistaken for a successful child check.
+     */
     protected function checkChildWorksAsExpected(WidgetInterface $childWidget, LogBookInterface $logbook): TestResultInterface
     {
         $childElementId = $this->getBrowser()->getElementIdFromWidget($childWidget);
@@ -130,6 +141,16 @@ class UI5ContainerNode extends UI5AbstractNode
         $childWidgetElement = $this->getNodeElement()->find('css', '#' . $childElementId);
 
         if ($childWidgetElement === null) {
+            // WHY EARLY ONLY FOR NON-CONTAINERS: a leaf can own a visible alternate root even when
+            // its canonical control renders nothing. Containers must first prove a descendant is
+            // on screen, or one intentionally empty container produces a missing row for every child.
+            if (!$childWidget instanceof iContainOtherWidgets) {
+                $node = $this->getNodeWithoutOwnDomElement($childWidget);
+                if ($node !== null) {
+                    return $node->checkWorksAsExpected($logbook);
+                }
+            }
+
             // Separate "rendered nothing" from "not there at all" before blaming the widget.
             if ($this->isRenderedEmptyByUI5($childElementId)) {
                 // A container is never skipped just because it has no element of its own.
@@ -157,6 +178,23 @@ class UI5ContainerNode extends UI5AbstractNode
                             $anyChildRendered = true;
                             break;
                         }
+                        // Containers can return the surrounding scope without resolving any content.
+                        // Only a leaf's resolved alternate root proves this group is actually rendered.
+                        if (!$grandChild instanceof iContainOtherWidgets) {
+                            $grandChildNode = $this->getNodeWithoutOwnDomElement($grandChild);
+                            if ($grandChildNode !== null) {
+                                try {
+                                    $grandChildNode->getNodeElement();
+                                    $anyChildRendered = true;
+                                    break;
+                                } catch (RuntimeException $e) {
+                                    // Discovery boundary: an absent alternate root is not rendered content.
+                                    // Keep its diagnostic without producing a failed row for an off-screen child.
+                                    $logbook->addLine('Cannot resolve alternate root of ' . $grandChild->getWidgetType()
+                                        . ' "' . $grandChild->getId() . '" in this container: ' . $e->getMessage());
+                                }
+                            }
+                        }
                     }
                     if ($anyChildRendered === true) {
                         $logbook->addLine($childWidget->getWidgetType() . ' `' . $childWidget->getId()
@@ -183,14 +221,8 @@ class UI5ContainerNode extends UI5AbstractNode
             // wait avoids spending a full wait cycle on a widget that will never have an element -
             // e.g. a `Tabs` inside a maximized `Dialog`, which the facade renders as sections of the
             // dialog's ObjectPageLayout without any control for the `Tabs` widget itself.
-            $node = UI5FacadeNodeFactory::createFromWidgetType(
-                $childWidget->getWidgetType(),
-                $this->getNodeElement(),
-                $this->getSession(),
-                $this->getBrowser(),
-                $childWidget
-            );
-            if ($node->usesOwnDomElement() === false) {
+            $node = $this->getNodeWithoutOwnDomElement($childWidget);
+            if ($node !== null) {
                 return $node->checkWorksAsExpected($logbook);
             }
 
@@ -225,6 +257,25 @@ class UI5ContainerNode extends UI5AbstractNode
             $childResult = $node->checkWorksAsExpected($logbook);
         }
         return $childResult;
+    }
+
+    /**
+     * Keeps alternate-root eligibility consistent for direct children and rootless-group discovery.
+     *
+     * The surrounding node is the lookup scope, not a substitute root: callers probing whether a
+     * leaf is rendered must still resolve getNodeElement(). Containers may legitimately keep this
+     * scope, so their returned node alone never proves that any content is on screen.
+     */
+    private function getNodeWithoutOwnDomElement(WidgetInterface $widget): ?FacadeNodeInterface
+    {
+        $node = UI5FacadeNodeFactory::createFromWidgetType(
+            $widget->getWidgetType(),
+            $this->getNodeElement(),
+            $this->getSession(),
+            $this->getBrowser(),
+            $widget
+        );
+        return $node->usesOwnDomElement() === false ? $node : null;
     }
 
     /**
