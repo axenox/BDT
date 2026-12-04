@@ -34,6 +34,8 @@ use PHPUnit\Framework\TestCase;
  */
 class RunTestRunUidTest extends TestCase
 {
+    use RunTestDeferredArgumentsTrait;
+
     private const UID = '0xtestrun';
 
     private string $root;
@@ -190,7 +192,7 @@ class RunTestRunUidTest extends TestCase
         $chunks = [];
         $error = null;
         try {
-            foreach ($method->invoke($action, $this->root, $this->root . DIRECTORY_SEPARATOR . 'behat.yml', '', $tags, '') as $chunk) {
+            foreach ($method->invoke($action, ...$this->deferredArguments($workbench, $this->root, $this->root . DIRECTORY_SEPARATOR . 'behat.yml', $tags)) as $chunk) {
                 $chunks[] = $chunk;
             }
         } catch (\Throwable $e) {
@@ -310,7 +312,8 @@ class RunTestRunUidTest extends TestCase
         $error = null;
         try {
             foreach ((new \ReflectionMethod(RunTest::class, 'performDeferred'))->invoke(
-                $this->action($workbench, $lifecycle), $this->root, $this->root . DIRECTORY_SEPARATOR . 'behat.yml', '', '@present', ''
+                $this->action($workbench, $lifecycle),
+                ...$this->deferredArguments($workbench, $this->root, $this->root . DIRECTORY_SEPARATOR . 'behat.yml', '@present')
             ) as $ignored) {
                 // Drained only to advance the generator.
             }
