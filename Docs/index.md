@@ -84,8 +84,13 @@ vendor\bin\action axenox.BDT:RunTest --suite=my.APP
 | `--tags` | Behat tag filter. |
 | `--feature` | Feature file or directory. May be combined with `--suite`; the feature must then lie inside that suite. |
 | `--suite` | Behat suite name. Selectors can be combined; at least one of `--tags`, `--feature`, `--suite` is required. |
-| `--behat_config` | Base config imported by the generated config; must be in the installation root. Defaults to `PARALLEL.BEHAT_CONFIG`, then installation-root `behat.yml`. |
+| `--behat_config` | Base config imported by the generated config; must be in the installation root. Defaults to `RUN.BEHAT_CONFIG` (legacy name: `PARALLEL.BEHAT_CONFIG`), then installation-root `behat.yml`. |
 | `--browser` | Name of a browser from `BROWSER.DEFINITIONS`. Default: `BROWSER.DEFAULT`. |
+
+The whole RunTest run is limited by `RUN_TEST.TIMEOUT_SECONDS` (shipped: 7200 s; `0` or negative switches
+the limit off). An installation that only sets the older `PARALLEL.WORKER_TIMEOUT_SECONDS` keeps that value
+for RunTest too, and the run log then names the new key; set `RUN_TEST.TIMEOUT_SECONDS` to tune RunTest
+separately from RunParallel.
 
 **The web consoles and the scheduled test queue accept only these command forms** (either slash in
 `vendor/bin/...`):
@@ -133,10 +138,11 @@ It does not initialize Behat (run `Behat init` first, see above), queues matchin
 | `--tags` | Behat tag filter; no automatic tag filter is applied when omitted. |
 | `--feature` | Restrict to a feature file or directory. May be combined with `--suite`; the feature must then lie inside that suite. |
 | `--suite` | Restrict to a named suite. May be combined with `--feature`. At least one of `--tags`, `--feature`, `--suite` is required. |
-| `--behat_config` | Base config in the installation root; defaults to `PARALLEL.BEHAT_CONFIG`, then `behat.yml`, which `Behat init` creates. |
+| `--behat_config` | Base config in the installation root; defaults to `RUN.BEHAT_CONFIG` (legacy name: `PARALLEL.BEHAT_CONFIG`), then `behat.yml`, which `Behat init` creates. |
 | `--browser` | Name of a browser from `BROWSER.DEFINITIONS`. Default: `BROWSER.DEFAULT`. |
 
-Worker count is configured with `PARALLEL.MAX_WORKERS`, not a CLI option. The number of concurrent
+Worker count is configured with `PARALLEL.MAX_WORKERS`, not a CLI option. Each feature's worker process is
+limited by `PARALLEL.WORKER_TIMEOUT_SECONDS` (per feature, RunParallel only). The number of concurrent
 RunTest runs is capped by `TEST_USER.INTERACTIVE_SLOTS` (default 10): each run reserves one slot,
 which gives it its own test user. Local browser port bands
 and headless mode belong in the `config` of the browser's entry in `BROWSER.DEFINITIONS`.

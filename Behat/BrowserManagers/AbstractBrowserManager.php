@@ -48,7 +48,9 @@ abstract class AbstractBrowserManager implements BrowserManagerInterface, Workbe
      */
     public function __construct(private WorkbenchInterface $workbench, private ?string $browserName = null)
     {
-        $this->logbook = new MarkdownLogBook('Chrome');
+        // Titled "Browser", not after a product: this base class serves every manager, and the title is what
+        // the workbench log shows above the start/stop diagnostics of whichever browser was selected.
+        $this->logbook = new MarkdownLogBook('Browser');
     }
 
     /**
@@ -108,11 +110,11 @@ abstract class AbstractBrowserManager implements BrowserManagerInterface, Workbe
      * Starts the browser and records real starts in the common history format.
      *
      * WHY A REUSE IS NOT RECORDED: doStart() flags its result as reused when a healthy browser was
-     * already running and nothing was launched or attached. The history feeds the Chrome section of the
+     * already running and nothing was launched or attached. The history feeds the browser_info column of the
      * run record, so recording a reuse would show a phantom 0 ms start there. The pre-split
      * ChromeManager also returned early on reuse without touching the history.
      *
-     * WHY THE BROWSER NAME IS ADDED HERE: the history ends up in the chrome_info of the run record, and
+     * WHY THE BROWSER NAME IS ADDED HERE: the history ends up in the browser_info of the run record, and
      * with several named browsers a reader must see which one a run used. The name belongs to the manager,
      * not to one start result, so it is added once here instead of in every doStart().
      *

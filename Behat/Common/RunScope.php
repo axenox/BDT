@@ -1,7 +1,6 @@
 <?php
 namespace axenox\BDT\Behat\Common;
 
-use axenox\BDT\BDTApp;
 use axenox\BDT\Behat\Common\Traits\FeaturePathResolverTrait;
 use axenox\BDT\Exceptions\RunConstraintException;
 use exface\Core\DataTypes\FilePathDataType;
@@ -26,10 +25,6 @@ use exface\Core\Interfaces\WorkbenchInterface;
 final class RunScope
 {
     use FeaturePathResolverTrait;
-
-    // App-config fallback for the base behat.yml: the option ALWAYS wins, the config key is the
-    // fallback, the installation-root behat.yml is the default.
-    public const CFG_BEHAT_CONFIG = 'PARALLEL.BEHAT_CONFIG';
 
     // Error recorded and thrown by both actions when the scope matches nothing. One text, so the run's
     // error_message and the exception the caller sees can never say different things.
@@ -68,7 +63,14 @@ final class RunScope
 
     /**
      * Resolves the base behat.yml the generated configs import: the explicit --behat_config when given,
-     * else the PARALLEL.BEHAT_CONFIG app-config key, else the installation-root behat.yml.
+     * else the app-config setting the caller resolved with BdtConfig::resolveBehatConfigSetting()
+     * (RUN.BEHAT_CONFIG, or the legacy PARALLEL.BEHAT_CONFIG), else the installation-root behat.yml.
+     *
+     * WHY THE CALLER PASSES THE SETTING IN: the caller resolves every config value of the run once, at its
+     * start, so a broken value stops the run before anything is reserved, and so the run log can later name a
+     * legacy key that supplied it. Reading the key again here would be a second reader that could disagree.
+     * This method keeps only what is specific to the base config: the explicit option wins, and the file must
+     * exist in the installation root.
      *
      * WHY IT RUNS FIRST AND FAILS LOUDLY: everything after it - port, run row, Chrome - depends on this
      * file, so a missing one must stop the run before any of that exists. The file is written by
@@ -88,22 +90,19 @@ final class RunScope
      * port band than the operator asked for, and nothing would report it. Refusing is the only outcome
      * that cannot be mistaken for success.
      *
-     * @param string|null $explicit --behat_config value, if given
-     * @param string      $cwd      Installation root
+     * @param string|null   $explicit   --behat_config value, if given
+     * @param string        $cwd        Installation root
+     * @param ConfigSetting $configured Result of BdtConfig::resolveBehatConfigSetting() for this run
      * @return string Absolute path of an existing behat.yml in the installation root
      * @throws RuntimeException if the file does not exist, is not a file, or lives outside the root
      */
-    public function resolveBehatConfig(?string $explicit, string $cwd): string
+    public function resolveBehatConfig(?string $explicit, string $cwd, ConfigSetting $configured): string
     {
         $rootDir = realpath($cwd);
         $rootDir = $rootDir === false ? rtrim($cwd, '\\/') : rtrim($rootDir, '\\/');
 
         if ($explicit === null || $explicit === '') {
-            $cfg = $this->workbench->getApp(BDTApp::APP_ALIAS)->getConfig();
-            if ($cfg->hasOption(self::CFG_BEHAT_CONFIG)) {
-                $fromCfg = $cfg->getOption(self::CFG_BEHAT_CONFIG);
-                $explicit = $fromCfg === null ? null : (string) $fromCfg;
-            }
+            $explicit = $configured->getValue();
         }
 
         if ($explicit === null || $explicit === '') {

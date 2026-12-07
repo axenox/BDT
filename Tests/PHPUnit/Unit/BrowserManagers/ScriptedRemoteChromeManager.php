@@ -19,6 +19,18 @@ class ScriptedRemoteChromeManager extends RemoteChromeManager
     public ?\Throwable $stopFailure = null;
 
     /**
+     * TRUE runs RemoteChromeManager's real stop() (tab cleanup and snapshot handling) after counting.
+     */
+    public bool $realStop = false;
+
+    /** @var array<int,array<string,string>> Tab list the scripted DevTools endpoint reports */
+    public array $tabs = [];
+    public ?\Throwable $tabListFailure = null;
+
+    /** @var string[] Target ids closeTab() was called with, in order */
+    public array $closedTabs = [];
+
+    /**
      * Counts the attach and fails it when scripted to.
      */
     protected function doStart(): BrowserStartResult
@@ -31,7 +43,9 @@ class ScriptedRemoteChromeManager extends RemoteChromeManager
     }
 
     /**
-     * Counts the detach and fails it when scripted to.
+     * Counts the detach and fails it when scripted to; with $realStop it runs the real cleanup.
+     *
+     * WHY OPT-IN: the lease tests only need to count detaches; the stop tests need the real snapshot logic.
      */
     public function stop(): void
     {
@@ -39,5 +53,30 @@ class ScriptedRemoteChromeManager extends RemoteChromeManager
         if ($this->stopFailure !== null) {
             throw $this->stopFailure;
         }
+        if ($this->realStop) {
+            parent::stop();
+        }
+    }
+
+    /**
+     * Returns the scripted tab list, or fails like an unreachable endpoint when scripted to.
+     *
+     * WHY: the real list comes over HTTP from a browser; the stop tests must run without one.
+     */
+    public function getTabList(): array
+    {
+        if ($this->tabListFailure !== null) {
+            throw $this->tabListFailure;
+        }
+        return $this->tabs;
+    }
+
+    /**
+     * Records the close instead of sending it, so a test can assert exactly which tabs were closed.
+     */
+    public function closeTab(string $targetId): void
+    {
+        $this->closedTabs[] = $targetId;
+        $this->tabs = array_values(array_filter($this->tabs, fn (array $tab) => ($tab['id'] ?? null) !== $targetId));
     }
 }

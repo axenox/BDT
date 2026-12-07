@@ -1,13 +1,13 @@
 <?php
 namespace axenox\BDT\Actions;
 
-use axenox\BDT\BDTApp;
 use axenox\BDT\Behat\BrowserManagers\BrowserLaneLeaseInterface;
 use axenox\BDT\Behat\BrowserManagers\BrowserLaneSetInterface;
 use axenox\BDT\Behat\BrowserManagers\BrowserManagerFactory;
 use axenox\BDT\Behat\BrowserManagers\BrowserManagerInterface;
 use axenox\BDT\Behat\BrowserManagers\SupportsParallelLanesInterface;
 use axenox\BDT\Behat\Common\BdtConfig;
+use axenox\BDT\Behat\Common\ConfigSetting;
 use axenox\BDT\Behat\Common\BdtPaths;
 use axenox\BDT\Behat\Common\BehatCommandBuilder;
 use axenox\BDT\Behat\Common\GeneratedBehatConfig;
@@ -86,16 +86,17 @@ class RunParallel extends AbstractAction implements iCanBeCalledFromCLI
     use FeaturePathResolverTrait;
 
     // NOTE ON THE TOTAL (wall-clock) TIMEOUT PER FEATURE RUN: it is PARALLEL.WORKER_TIMEOUT_SECONDS, resolved
-    // by BdtConfig::resolveWorkerTimeout() - the one resolver RunTest uses as well (default 1800 s, 0 or a
-    // negative value disables it). We never use runCliCommand's 60s default - a Behat run needs far longer.
+    // by BdtConfig::resolveWorkerTimeout() (default 1800 s, 0 or a negative value disables it). RunTest has its
+    // own whole-run key, RUN_TEST.TIMEOUT_SECONDS. We never use runCliCommand's 60s default - a Behat run needs far longer.
     // Symfony Process enforces it per worker process and throws on exceedance; that throw is caught
     // per-lane in the drain phase, so a hung worker is a recorded failure, not a stall. Since the queue, a
     // worker process executes exactly ONE feature, so the ceiling bounds a single feature and names the one
     // that hung. It fires even while the worker is still making progress; disable it to rely purely on the
     // idle timeout below.
 
-    // Idle (inactivity) ceiling per worker, used as the FALLBACK when
-    // PARALLEL.WORKER_IDLE_TIMEOUT_SECONDS is not set in app config. In contrast to the TOTAL
+    // NOTE ON THE IDLE (inactivity) TIMEOUT PER WORKER: it is PARALLEL.WORKER_IDLE_TIMEOUT_SECONDS, resolved by
+    // BdtConfig::resolveWorkerIdleTimeout() (default 600 s, 0 or a negative value disables it, a non-number is
+    // refused). In contrast to the TOTAL
     // timeout above, the idle timer RESETS whenever the lane shows PROGRESS - and progress here means
     // EITHER new console output OR a  growing run_step count for this lane's own featuresin the DB (the coordinator
     // polls that count during the drain). This DB-aware definition is deliberate: a long
@@ -104,8 +105,7 @@ class RunParallel extends AbstractAction implements iCanBeCalledFromCLI
     // Only a lane that has produced neither signal for this many seconds (a genuine hang) times out.
     // Since the queue landed, the DB half of that signal is scoped to the ONE feature the lane is
     // currently executing, which is strictly more precise than the old whole-bucket sum.
-    // Set to 0 in app config to disable.
-    private const WORKER_IDLE_TIMEOUT_SECONDS = 600;
+    // Both timeouts and PARALLEL.MAX_WORKERS are resolved once in runCoordinator(), before the run row exists.
 
     // How many CONSECUTIVE timeouts a lane may suffer before it is retired from the queue rotation.
     //
@@ -119,11 +119,9 @@ class RunParallel extends AbstractAction implements iCanBeCalledFromCLI
     // limit quickly and steps out so the remaining work goes to lanes that still function.
     private const LANE_MAX_CONSECUTIVE_TIMEOUTS = 2;
 
-    // App-config keys for the parallel orchestration layer. Kept as constants so the reads in
-    // resolveMaxWorkers()/resolveWorkerIdleTimeout() can never drift from config. Browser settings
-    // (executable, headless, port bands) are NOT here: they belong to the browser manager and its lane set.
-    private const CFG_MAX_WORKERS = 'PARALLEL.MAX_WORKERS';
-    private const CFG_WORKER_IDLE_TIMEOUT = 'PARALLEL.WORKER_IDLE_TIMEOUT_SECONDS';
+    // App-config keys of the parallel orchestration layer live in BdtConfig (PARALLEL.MAX_WORKERS and both
+    // timeouts, each with its resolver), so every reader shares one meaning. Browser settings (executable,
+    // headless, port bands) are NOT there: they belong to the browser manager and its lane set.
 
     // File name prefix of every lane config in the installation root: written by writeLaneConfig() as
     // <prefix><N>_<key>.yml and found again by deleteStaleLaneConfigs(), so both always mean the same files.
@@ -371,7 +369,17 @@ class RunParallel extends AbstractAction implements iCanBeCalledFromCLI
         // run `Behat init` - the caller's step, which this action deliberately does not repeat. Refusing a
         // feature that lies outside the selected suite happens here too, so it never leaves a run row. ---
         $this->scope = new RunScope($this->getWorkbench());
-        $behatConfig = $this->scope->resolveBehatConfig($behatConfigArg, $cwd);
+        // Every app-config value of the run is resolved HERE, with the base config and before any browser, lane
+        // set, run row or sweep exists: a typo (e.g. a non-numeric timeout, PARALLEL.MAX_WORKERS = 0) then stops
+        // the run with nothing to clean up. The timeouts used to be read inside runFleet() and the lane ceiling
+        // after the lane set was opened - a broken value opened a run first. The values are handed on with their
+        // source keys and never read again. The base-config setting is resolved even when --behat_config is
+        // given, so a broken key is reported on every run instead of only on those that rely on it.
+        $baseConfigSetting   = BdtConfig::resolveBehatConfigSetting($this->getWorkbench());
+        $workerTimeout       = BdtConfig::resolveWorkerTimeout($this->getWorkbench());
+        $workerIdleTimeout   = BdtConfig::resolveWorkerIdleTimeout($this->getWorkbench());
+        $maxWorkersSetting   = BdtConfig::resolveMaxWorkers($this->getWorkbench());
+        $behatConfig = $this->scope->resolveBehatConfig($behatConfigArg, $cwd, $baseConfigSetting);
         $scanRoots   = $this->scope->resolveScanRoots($behatConfig, $featureArg, $suiteArg);
 
         // A command the Test Runs console would refuse to re-run must not start a run (the rerun button would
@@ -410,6 +418,9 @@ class RunParallel extends AbstractAction implements iCanBeCalledFromCLI
         $runUid = $this->lifecycle->open($behatCommand);
         $this->runStart = $this->lifecycle->getStartedAt();
         $this->runLog = $this->lifecycle->getRunLog();
+        // The run log exists from open() on: report a legacy base-config key right away, so the hint is there
+        // even when a later step fails. Only when the run used the setting (no --behat_config).
+        $this->lifecycle->logLegacySettings($behatConfigArg === null ? $baseConfigSetting : null);
 
         // Hoisted so the single close-out below can log AND finalize on BOTH the normal path and a
         // coordinator-level failure. $failures stays empty unless runFleet() assigns it; a coordinator
@@ -481,7 +492,7 @@ class RunParallel extends AbstractAction implements iCanBeCalledFromCLI
                 // there is work for would only reserve lane resources that never run anything.
                 // Beyond that cap the features are NOT pre-assigned: they form one queue that the lanes
                 // pull from as they become free (see runFleet).
-                $maxWorkers   = $this->resolveMaxWorkers();
+                $maxWorkers   = $maxWorkersSetting->getValue();
                 $workerCount  = max(1, min($maxWorkers, count($matchedFiles)));
 
                 // --- Step 4b: announce the resolved run configuration BEFORE any worker starts, so the
@@ -507,7 +518,7 @@ class RunParallel extends AbstractAction implements iCanBeCalledFromCLI
                 $dispatchDeadline = $this->maxRuntimeSeconds === null
                     ? null
                     : $this->performStart + $this->maxRuntimeSeconds - self::CLOSEOUT_BUDGET_SECONDS;
-                $failures = $this->runFleet($cwd, $behatConfig, $runUid, $laneSet, $tags, $suiteArg, $matchedFiles, $workerCount, $banner, $dispatchDeadline);
+                $failures = $this->runFleet($cwd, $behatConfig, $runUid, $laneSet, $tags, $suiteArg, $matchedFiles, $workerCount, $workerTimeout, $workerIdleTimeout, $banner, $dispatchDeadline);
             }
 
         } catch (\Throwable $e) {
@@ -735,7 +746,7 @@ class RunParallel extends AbstractAction implements iCanBeCalledFromCLI
                 ->setDefaultValue(null),
             (new ServiceParameter($this))
                 ->setName(RunOptions::BEHAT_CONFIG)
-                ->setDescription('Base behat.yml the lanes import. Optional - defaults to PARALLEL.BEHAT_CONFIG, then the installation-root behat.yml. That file is written by `Behat init`, which must have been run before this action.')
+                ->setDescription('Base behat.yml the lanes import. Optional - defaults to app-config ' . BdtConfig::RUN_BEHAT_CONFIG . ' (legacy: ' . BdtConfig::LEGACY_PARALLEL_BEHAT_CONFIG . '), then the installation-root behat.yml. That file is written by `Behat init`, which must have been run before this action.')
                 ->setDefaultValue(null),
             (new ServiceParameter($this))
                 ->setName(RunOptions::BROWSER)
@@ -894,24 +905,6 @@ class RunParallel extends AbstractAction implements iCanBeCalledFromCLI
     }
 
     /**
-     * Resolves the maximum worker count from app config.
-     *
-     * Why config-driven: the sensible parallelism level depends on the host (CPU/RAM, number of
-     * browser instances it can host). Keeping it in app config lets ops tune it without code
-     * changes. There is deliberately NO user-pool ceiling - users are provisioned per role at
-     * run-time, so the real cap is simply this value vs. the number of features.
-     */
-    private function resolveMaxWorkers(): int
-    {
-        $cfg = $this->getWorkbench()->getApp(BDTApp::APP_ALIAS)->getConfig();
-        $max = (int) $cfg->getOption(self::CFG_MAX_WORKERS);
-        if ($max < 1) {
-            throw new RuntimeException(self::CFG_MAX_WORKERS . ' must be >= 1, got ' . $max);
-        }
-        return $max;
-    }
-
-    /**
      * Builds the human-readable startup banner that sets the user's expectation before any worker
      * starts: how many workers will actually run (and why, vs. the configured maximum), what browser
      * the lanes get (e.g. visible or headless, and their port band), and whether the coordinator itself
@@ -940,7 +933,7 @@ class RunParallel extends AbstractAction implements iCanBeCalledFromCLI
         if ($workerCount < $maxWorkers) {
             $reason = 'capped by ' . $matchedFeatures . ' matched feature(s)';
         } else {
-            $reason = 'limited by ' . self::CFG_MAX_WORKERS . '=' . $maxWorkers;
+            $reason = 'limited by ' . BdtConfig::PARALLEL_MAX_WORKERS . '=' . $maxWorkers;
         }
 
         $lines = [
@@ -1007,30 +1000,6 @@ class RunParallel extends AbstractAction implements iCanBeCalledFromCLI
             'log'     => $logName,
             'error'   => $error,
         ];
-    }
-
-    /**
-     * Resolves the per-worker IDLE (inactivity) timeout from app config, falling back to the constant.
-     *
-     * The idle timer RESETS on every chunk of worker output, so a lane that keeps printing progress -
-     * even for a very long time - is never killed by it; only a lane that has emitted NO output for
-     * this many seconds (a genuine hang) times out. Symfony enforces it via the same checkTimeout()
-     * call as the total timeout, so an idle-timed-out worker is a recorded failure, not a stall.
-     *
-     * A value of 0 (or negative) in PARALLEL.WORKER_IDLE_TIMEOUT_SECONDS DISABLES the idle timeout
-     * (returns null). Disabling BOTH timeouts lets a truly hung worker block its lane forever, so at
-     * least one should stay enabled.
-     *
-     * @return float|null Seconds, or null when the idle timeout is disabled.
-     */
-    private function resolveWorkerIdleTimeout(): ?float
-    {
-        $cfg = $this->getWorkbench()->getApp(BDTApp::APP_ALIAS)->getConfig();
-        if (! $cfg->hasOption(self::CFG_WORKER_IDLE_TIMEOUT)) {
-            return (float) self::WORKER_IDLE_TIMEOUT_SECONDS;
-        }
-        $seconds = (float) $cfg->getOption(self::CFG_WORKER_IDLE_TIMEOUT);
-        return $seconds > 0 ? $seconds : null;
     }
 
     /**
@@ -1196,6 +1165,8 @@ class RunParallel extends AbstractAction implements iCanBeCalledFromCLI
      * @param string|null $suite    --suite value, passed to every worker so Behat runs the feature in that suite only
      * @param string[] $queue       All matched feature files, executed in this order as lanes free up
      * @param int      $workerCount Number of lane slots to set up
+     * @param ConfigSetting $workerTimeout     PARALLEL.WORKER_TIMEOUT_SECONDS, resolved at run start (NULL value = disabled)
+     * @param ConfigSetting $workerIdleTimeout PARALLEL.WORKER_IDLE_TIMEOUT_SECONDS, resolved at run start (NULL value = disabled)
      * @param string   $banner      Startup banner echoed into the coordinator log so the run's log opens
      *                              with the same expectation the user saw on the console
      * @param float|null $dispatchDeadline Absolute microtime at which the coordinator must stop
@@ -1214,11 +1185,14 @@ class RunParallel extends AbstractAction implements iCanBeCalledFromCLI
         ?string $suite,
         array $queue,
         int $workerCount,
+        ConfigSetting $workerTimeout,
+        ConfigSetting $workerIdleTimeout,
         string $banner = '',
         ?float $dispatchDeadline = null
     ): array {
-        $timeout = BdtConfig::resolveWorkerTimeout($this->getWorkbench());
-        $idleTimeout = $this->resolveWorkerIdleTimeout();
+        // Both were resolved and validated in runCoordinator(), before the run row existed (see there).
+        $timeout = $workerTimeout->getValue();
+        $idleTimeout = $workerIdleTimeout->getValue();
         // Import the base config by its real filename so the lane import matches even on
         // case-sensitive systems instead of assuming "behat.yml".
         $importConfigName = basename($behatConfig);

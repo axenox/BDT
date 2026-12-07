@@ -2,13 +2,12 @@
 namespace axenox\BDT\Behat\BrowserManagers;
 
 use axenox\BDT\BDTApp;
+use axenox\BDT\Behat\Common\BdtConfig;
 use axenox\BDT\Exceptions\ConfigException;
 use axenox\BDT\Exceptions\RunConstraintException;
 use exface\Core\CommonLogic\UxonObject;
-use exface\Core\Exceptions\OutOfBoundsException;
 use exface\Core\Exceptions\RuntimeException;
 use exface\Core\Factories\ConfigurationFactory;
-use exface\Core\Interfaces\AppInterface;
 use exface\Core\Interfaces\ConfigurationInterface;
 use exface\Core\Interfaces\WorkbenchInterface;
 
@@ -438,32 +437,20 @@ class BrowserManagerFactory
     /**
      * Finds operator-provided keys without mistaking packaged defaults for overrides.
      *
-     * Core registers the user scope only if the app configuration is first loaded after workbench
-     * startup. Its scope check throws when that scope was not registered, so only that expected
-     * missing-scope exception is ignored; the installation scope must always be registered.
+     * WHY BdtConfig::isSetByOperator(): the RunTest timeout fallback needs the same "operator setting vs.
+     * shipped default" check, including core's missing-user-scope quirk; one helper keeps both identical.
      *
      * @return array{0: bool, 1: string[], 2: bool, 3: bool} Definition keys present, distinct legacy keys
      *         present, BROWSER.MANAGER present, BROWSER.MANAGER_CONFIG present
      */
     private static function readHigherScopeSettings(ConfigurationInterface $appConfig): array
     {
-        $hasDefinitionKeys = false;
+        $hasDefinitionKeys = BdtConfig::isSetByOperator($appConfig, self::CFG_DEFAULT)
+            || BdtConfig::isSetByOperator($appConfig, self::CFG_DEFINITIONS);
         $legacyKeys = [];
-        foreach ([AppInterface::CONFIG_SCOPE_INSTALLATION, AppInterface::CONFIG_SCOPE_USER] as $scope) {
-            try {
-                if ($appConfig->hasOption(self::CFG_DEFAULT, $scope) || $appConfig->hasOption(self::CFG_DEFINITIONS, $scope)) {
-                    $hasDefinitionKeys = true;
-                }
-                foreach (self::LEGACY_KEYS as $key) {
-                    if ($appConfig->hasOption($key, $scope)) {
-                        $legacyKeys[$key] = $key;
-                    }
-                }
-            } catch (OutOfBoundsException $e) {
-                if ($scope !== AppInterface::CONFIG_SCOPE_USER) {
-                    throw $e;
-                }
-                // The app config was loaded before the user scope existed; no user file was loaded.
+        foreach (self::LEGACY_KEYS as $key) {
+            if (BdtConfig::isSetByOperator($appConfig, $key)) {
+                $legacyKeys[$key] = $key;
             }
         }
         return [

@@ -2,9 +2,11 @@
 namespace axenox\BDT\Behat\BrowserManagers;
 
 use axenox\BDT\Behat\Common\BdtPaths;
+use axenox\BDT\Behat\Common\Traits\ChromeMinkSessionTrait;
 use axenox\BDT\Behat\Common\Traits\CrossProcessLockTrait;
 use axenox\BDT\Exceptions\ConfigException;
 use exface\Core\Exceptions\RuntimeException;
+use exface\Core\Interfaces\Log\LoggerInterface;
 
 /**
  * Attaches to a Chrome that is started and owned by someone else, e.g. a container, and drives it remotely.
@@ -38,6 +40,7 @@ use exface\Core\Exceptions\RuntimeException;
  */
 class RemoteChromeManager extends AbstractBrowserManager implements BrowserTabControlInterface
 {
+    use ChromeMinkSessionTrait;
     use CrossProcessLockTrait;
 
     private ?string $endpoint = null;
@@ -160,12 +163,28 @@ class RemoteChromeManager extends AbstractBrowserManager implements BrowserTabCo
     /**
      * Closes only pages created after attachment and leaves the externally managed browser process alive.
      *
+     * WHY THE SNAPSHOT IS KEPT WHEN CLEANUP FAILS: the snapshot of pre-existing tabs is the only way to tell
+     * this run's tabs from foreign ones. It used to be dropped unconditionally, so after a failed cleanup the
+     * next doStart() took a fresh snapshot that included this run's leftover tabs - they counted as
+     * "pre-existing" and were never closed again, piling up in the remote container (e.g. after a browser
+     * recovery). Now the snapshot is dropped only after a successful cleanup; after a failure the next start
+     * reuses it and a later stop() can still close those tabs.
+     *
+     * KNOWN LIMIT: the snapshot lives in memory only. A new PHP process has none, so tabs leaked by a
+     * previous process are still seen as pre-existing and are left open.
+     *
+     * WHY THE FAILURE IS ALSO SENT TO THE WORKBENCH LOGGER: the cleanup failure is swallowed so that stop()
+     * still detaches; a logbook line alone is easy to miss, so the exception is logged as a warning too.
+     * That happens LAST and guarded: the logger writes to a database that may be what is broken, and the
+     * detach must never depend on our ability to record it.
+     *
      * {@inheritDoc}
      *
      * @see BrowserManagerInterface::stop()
      */
     public function stop(): void
     {
+        $cleanupError = null;
         try {
             if ($this->initialPageIds !== null) {
                 foreach ($this->getTabList() as $tab) {
@@ -177,12 +196,25 @@ class RemoteChromeManager extends AbstractBrowserManager implements BrowserTabCo
                 }
             }
         } catch (\Throwable $e) {
-            $this->getLogbook()->addLine('Remote tab cleanup failed: ' . $e->getMessage());
+            // Documented boundary: stop() must detach even if the remote endpoint is unreachable; the kept
+            // snapshot lets a later stop() retry the cleanup (see docblock).
+            $cleanupError = $e;
+            $this->getLogbook()->addLine('Remote tab cleanup failed: ' . $e->getMessage() . ' - keeping the tab snapshot for the next stop()');
         }
 
         $this->port = null;
-        $this->initialPageIds = null;
+        if ($cleanupError === null) {
+            $this->initialPageIds = null;
+        }
         $this->getLogbook()->addLine('Detached from remote Chrome; the externally managed browser remains running.');
+
+        if ($cleanupError !== null) {
+            try {
+                $this->getWorkbench()->getLogger()->logException($cleanupError, LoggerInterface::WARNING);
+            } catch (\Throwable $ignored) {
+                // Documented boundary (see docblock): the logger's database may be what is broken.
+            }
+        }
     }
 
     /**
@@ -244,8 +276,8 @@ class RemoteChromeManager extends AbstractBrowserManager implements BrowserTabCo
     }
 
     /**
-     * Describes this attached browser for the generated Behat config: its endpoint, its base_url, its name
-     * and an EMPTY browser.config.
+     * Describes this attached browser for the generated Behat config: the Mink sessions for its normalized
+     * endpoint (buildMinkSessions()), its base_url, its name and an EMPTY browser.config.
      *
      * WHY THE CONFIG IS EMPTY BUT PRESENT: an attached browser has no per-run values, yet the key must be
      * written so it replaces the base config's local defaults (see GeneratedBehatConfig::buildExtensions()).
@@ -256,7 +288,7 @@ class RemoteChromeManager extends AbstractBrowserManager implements BrowserTabCo
     private function buildConfigFragment(): BrowserConfigFragment
     {
         return new BrowserConfigFragment(
-            ChromeDevToolsHttpClient::normalizeEndpoint($this->getApiUrl()),
+            self::buildMinkSessions(ChromeDevToolsHttpClient::normalizeEndpoint($this->getApiUrl())),
             $this->getBaseUrl(),
             $this->getBrowserName(),
             []

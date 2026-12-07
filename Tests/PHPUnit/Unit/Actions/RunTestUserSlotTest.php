@@ -40,6 +40,8 @@ use PHPUnit\Framework\TestCase;
  */
 class RunTestUserSlotTest extends TestCase
 {
+    use RunTestDeferredArgumentsTrait;
+
     private string $root;
 
     /** Lock prefix of the registry tests; random so that no real run and no other test shares it */
@@ -208,7 +210,7 @@ class RunTestUserSlotTest extends TestCase
         $method = new \ReflectionMethod(RunTest::class, 'performDeferred');
         $method->setAccessible(true);
         try {
-            foreach ($method->invoke($this->action($workbench, $rowFailure), $this->root, $this->root . DIRECTORY_SEPARATOR . 'behat.yml', '', '@test_7', '') as $ignored) {
+            foreach ($method->invoke($this->action($workbench, $rowFailure), ...$this->deferredArguments($workbench, $this->root, $this->root . DIRECTORY_SEPARATOR . 'behat.yml', '@test_7')) as $ignored) {
                 // Drained only to advance the generator.
             }
         } catch (\Throwable $e) {

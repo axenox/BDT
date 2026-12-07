@@ -7,12 +7,15 @@ use axenox\BDT\Actions\RunTest;
 use axenox\BDT\Behat\BrowserManagers\BrowserManagerFactory;
 use axenox\BDT\Behat\BrowserManagers\LocalChromeManager;
 use axenox\BDT\Behat\BrowserManagers\RemoteChromeManager;
+use axenox\BDT\Behat\Common\BdtConfig;
 use axenox\BDT\Behat\Common\RunConstraintPresenter;
 use axenox\BDT\Behat\Common\RunScope;
 use axenox\BDT\Behat\Common\Traits\ChromeProfileReaperTrait;
 use axenox\BDT\Behat\Common\Traits\PortProbingTrait;
+use axenox\BDT\Exceptions\ConfigException;
 use axenox\BDT\Exceptions\RunConstraintException;
 use axenox\BDT\Tests\PHPUnit\Unit\BrowserManagers\ScriptedRemoteChromeManager;
+use axenox\BDT\Tests\PHPUnit\Unit\ScopedAppConfigFixtureTrait;
 use exface\Core\CommonLogic\Workbench;
 use exface\Core\Exceptions\RuntimeException;
 use exface\Core\Interfaces\DataSources\DataTransactionInterface;
@@ -30,12 +33,15 @@ use Symfony\Component\Yaml\Yaml;
  * offer no other way of describing a browser, and the generated config must carry only the name and per-run
  * values, so the child builds exactly the definition the action resolved.
  *
- * The workbench is a real, unstarted one; the browser settings are set in memory on its BDT app config. The
+ * The workbench is a real, unstarted one; its BDT app config is the shipped config plus the test's browser
+ * settings as installation scope (see workbench()). The
  * task, transaction and result stream handed to performImmediately() are plain value objects of the action
  * contract, not workbench services, so they stay stubs.
  */
 class RunTestInteractiveConfigTest extends TestCase
 {
+    use ScopedAppConfigFixtureTrait;
+
     private const FORMATTER = 'axenox\\BDT\\Behat\\DatabaseFormatter\\DatabaseFormatterExtension';
 
     // Unique file-name prefix of the throwaway base configs, and how old a leftover must be before the sweep in
@@ -78,11 +84,15 @@ class RunTestInteractiveConfigTest extends TestCase
         file_put_contents($this->behatConfig, "default: ~\n");
     }
 
+    /**
+     * Removes this test's throwaway base config and the temporary scope files, also after a failure.
+     */
     protected function tearDown(): void
     {
         if ($this->behatConfig !== '') {
             @unlink($this->behatConfig);
         }
+        $this->removeScopeFiles();
     }
 
     private static function newWorkbench(): Workbench
@@ -94,23 +104,19 @@ class RunTestInteractiveConfigTest extends TestCase
     }
 
     /**
-     * A real workbench whose BDT app config carries the given browser settings, in memory only.
+     * A real workbench whose BDT app config is the shipped config plus the given options as INSTALLATION scope.
      *
      * The default selects a locally launched browser, so a test does not depend on which browsers the
-     * machine running it has configured.
+     * machine running it has configured. The config is injected through ScopedAppConfigFixtureTrait, the one
+     * place that knows how (see there for why it needs reflection); the rest of the workbench stays real.
      *
-     * @param array<string,mixed> $options App config options to override
+     * @param array<string,mixed> $options Installation-scope app config options
      */
     private function workbench(array $options = []): WorkbenchInterface
     {
         $options = $options ?: $this->localBrowser();
         $workbench = self::newWorkbench();
-        $config = $workbench->getApp(BDTApp::APP_ALIAS)->getConfig();
-        foreach ($options as $key => $value) {
-            $config->setOption($key, $value);
-        }
-        // The shipped value may be overridden by the installation; an empty one means "root behat.yml".
-        $config->setOption('PARALLEL.BEHAT_CONFIG', '');
+        $this->injectScopedAppConfig($workbench, BDTApp::APP_ALIAS, $options);
         return $workbench;
     }
 
@@ -205,6 +211,48 @@ class RunTestInteractiveConfigTest extends TestCase
             'tags' => '@test_7',
             'behat_config' => __FILE__
         ]);
+    }
+
+    /**
+     * A non-numeric timeout is refused while the inputs are resolved, so no run row is ever created for it. The
+     * timeout used to be read at step 7, after the test-user slot, the run row and the browser session were
+     * reserved. This test proves only the missing run row; that no slot and no browser are taken either is
+     * covered by the manual test.
+     */
+    #[DataProvider('brokenRunTestTimeoutKeys')]
+    public function testANonNumericTimeoutIsRefusedBeforeTheRunRow(string $key): void
+    {
+        $action = null;
+        try {
+            $workbench = $this->workbench(array_merge($this->localBrowser(), [$key => '72OO']));
+            $action = $this->action($workbench);
+            $task = $this->createStub(TaskInterface::class);
+            $parameters = ['tags' => '@test_7', 'behat_config' => $this->behatConfig];
+            $task->method('hasParameter')->willReturnCallback(fn($name) => array_key_exists($name, $parameters));
+            $task->method('getParameter')->willReturnCallback(fn($name) => $parameters[$name] ?? null);
+            (new \ReflectionMethod(RunTest::class, 'performImmediately'))->invoke(
+                $action,
+                $task,
+                $this->createStub(DataTransactionInterface::class),
+                $this->createStub(ResultMessageStreamInterface::class)
+            );
+            $this->fail('A non-numeric ' . $key . ' must be refused.');
+        } catch (ConfigException $e) {
+            $this->assertStringStartsWith('App config ' . $key . ' must be a number of seconds', $e->getMessage());
+            // No lifecycle = no run row.
+            $this->assertNull((new \ReflectionProperty(RunTest::class, 'lifecycle'))->getValue($action));
+        }
+    }
+
+    /**
+     * The new key and the legacy key RunTest still reads.
+     */
+    public static function brokenRunTestTimeoutKeys(): array
+    {
+        return [
+            'new key' => [BdtConfig::RUN_TEST_TIMEOUT_SECONDS],
+            'legacy key' => [BdtConfig::PARALLEL_WORKER_TIMEOUT_SECONDS],
+        ];
     }
 
     /**

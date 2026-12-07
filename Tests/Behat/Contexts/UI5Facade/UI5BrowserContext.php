@@ -6,7 +6,7 @@ use axenox\BDT\Behat\Common\ErrorManager;
 use axenox\BDT\Behat\BrowserManagers\BrowserManagerFactory;
 use axenox\BDT\Behat\BrowserManagers\BrowserManagerInterface;
 use axenox\BDT\Behat\BrowserManagers\BrowserTabControlInterface;
-use axenox\BDT\Behat\BrowserManagers\RemoteChromeManager;
+use axenox\BDT\Behat\BrowserManagers\OwnsBrowserProcessInterface;
 use axenox\BDT\Behat\Contexts\UI5Facade\Nodes\GenericHtmlNode;
 use axenox\BDT\Behat\Contexts\UI5Facade\Nodes\UI5AbstractNode;
 use axenox\BDT\Behat\Contexts\UI5Facade\Nodes\UI5ButtonNode;
@@ -78,7 +78,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
      * visitPath() retry tuning. A dropped CDP/WebSocket during navigation is
      * usually transient and clears on its own within a few seconds (observed:
      * the first example of a scenario outline fails while later examples on the
-     * SAME Chrome succeed with no restart). We therefore give the connection a
+     * SAME browser succeed with no restart). We therefore give the connection a
      * widening in-place retry window instead of failing after a single short wait.
      */
     private const VISIT_RETRY_MAX_ATTEMPTS = 3;
@@ -88,7 +88,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
 
     /**
      * Random jitter added on top of the backoff. Its only job is to
-     * de-synchronise parallel lanes: RunParallel runs one Chrome per feature, so
+     * de-synchronise parallel lanes: RunParallel runs one browser per feature, so
      * a server hiccup makes every lane hit visitPath() and retry in lockstep,
      * re-colliding at the same instant. A small random offset spreads those
      * retries apart. Irrelevant for a single lane.
@@ -115,7 +115,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
     private static bool $isDryRun = false;
     private ?string $lastLoginUrl = null;
     private ?string $lastLoginLocale = null;
-    /** @var array|null Non-secret login form fields (caption => value) computed during the first login and replayed verbatim by recoverChrome() without touching the DB - never contains the password */
+    /** @var array|null Non-secret login form fields (caption => value) computed during the first login and replayed verbatim by recoverBrowser() without touching the DB - never contains the password */
     private ?array $lastLoginFields = null;
     /** @var string|null Caption of the password field; the password itself is read again on every replay */
     private ?string $lastLoginPasswordFieldCaption = null;
@@ -124,21 +124,21 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
     /** @var string|null Caption of the login submit button; cached for recovery replay */
     private ?string $lastLoginButtonCaption = null;
     private static ?string $currentFeatureTitle = null;
-    private bool $chromeRecoveryInProgress= false;
+    private bool $browserRecoveryInProgress= false;
     
     /**
      * @var array|null Roles used by the most recent iLogInToPage() call.
      *
         * Cached so every UI5Browser built during the scenario can recover the same role-aware state.
         * Null means no login step has established the scenario roles yet, while an array is the known
-        * role set that bindBrowserToScenario() must restore after navigation or Chrome recovery.
+        * role set that bindBrowserToScenario() must restore after navigation or browser recovery.
      */
     private ?array $lastLoginUserRoles = null;
 
     /**
      * @var string|null Full URL, including the UI5 route fragment, at the end of the last passed step.
      *
-     * WHY: this - not the page alias - is where a recovered Chrome has to continue. The alias collapses a dialog
+     * WHY: this - not the page alias - is where a recovered browser has to continue. The alias collapses a dialog
      * route onto the page behind it. NULL means the resume point is unknown and must not be guessed.
      */
     private ?string $resumeUrl = null;
@@ -184,12 +184,13 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
     private array $lostEarlierViewState = [];
 
     /**
-     * @var string|null Why the scenario cannot continue after a Chrome recovery; NULL when it can.
+     * @var string|null Why the scenario cannot continue after a browser recovery; NULL when it can.
      *
      * WHY getBrowser() ENFORCES IT: nearly every step goes through getBrowser(), so refusing there fails the very
      * next step with the real reason - without guarding a list of steps and without throwing from a hook.
      */
     private ?string $unrestorableStateReason = null;
+    private float $stepStartTime;
 
     /**
      * Initializes and starts the workbench for the test environment.
@@ -320,11 +321,11 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
             }
 
             // If the step failed due to a lost CDP connection, attempt to recover
-            // Chrome so the next step in this scenario can continue on a live browser.
+            // the browser so the next step in this scenario can continue on a live one.
             // The step itself is already recorded as failed — recovery only affects
             // what comes after it.
-            if ($exception !== null && $this->requiresChromeRestart($exception)) {
-                $this->recoverChromeInHook(
+            if ($exception !== null && $this->requiresBrowserRestart($exception)) {
+                $this->recoverBrowserInHook(
                     'Triggered after a FAILED step. Behat skips the remaining steps of this scenario, so it cannot continue '
                     . 'whatever is restored - this recovery only prepares the browser for the next scenario.'
                 );
@@ -336,32 +337,32 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
     }
 
     /**
-     * Restarts and re-authenticates Chrome from inside a Behat hook and reports what triggered it.
+     * Restarts and re-authenticates the browser from inside a Behat hook and reports what triggered it.
      *
      * WHY ONE METHOD FOR ALL HOOKS: the BeforeStep hook, the AfterStep hook of a passed step and the AfterStep
      * hook of a failed step need the same thing - recover at the last resume point without ever letting an
      * exception escape the hook, which would end Behat with exit code 255. Only the explanation of what the
      * recovery can still achieve differs, so that is the parameter.
      *
-     * WHY IT RETURNS THE REASON: the failure used to be swallowed here, so a caller like ensureChromeAlive()
+     * WHY IT RETURNS THE REASON: the failure used to be swallowed here, so a caller like ensureBrowserAlive()
      * (and through it visitPath()) could never learn WHY a restart failed - the failing step's error message
      * said only "restart requested". Returning null on success or a short reason on failure lets that caller
      * put the real cause into the step's error message instead of hiding it in a log nobody reads.
      *
-     * @param string $trigger Where Chrome was lost and what the recovery can still achieve, printed as-is
-     * @return string|null Null when Chrome was recovered, a short human-readable reason when recovery failed
+     * @param string $trigger Where the browser was lost and what the recovery can still achieve, printed as-is
+     * @return string|null Null when the browser was recovered, a short human-readable reason when recovery failed
      */
-    private function recoverChromeInHook(string $trigger): ?string
+    private function recoverBrowserInHook(string $trigger): ?string
     {
         try {
-            $this->reportChromeRecovery($trigger);
-            $this->recoverChrome('');
+            $this->reportBrowserRecovery($trigger);
+            $this->recoverBrowser('');
             return null;
         } catch (\Throwable $recoveryError) {
-            $this->reportChromeRecovery('FAILED: ' . $recoveryError->getMessage());
+            $this->reportBrowserRecovery('FAILED: ' . $recoveryError->getMessage());
             try {
                 $this->getWorkbench()->getLogger()->logException(new RuntimeException(
-                    'Chrome recovery failed: ' . $recoveryError->getMessage(),
+                    'Browser recovery failed: ' . $recoveryError->getMessage(),
                     null,
                     $recoveryError
                 ));
@@ -371,7 +372,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
     }
 
     /**
-     * Makes a Chrome recovery decision visible in the Behat output and in the workbench log.
+     * Makes a browser recovery decision visible in the Behat output and in the workbench log.
      *
      * WHY NOT logDebug(): logDebug() only prints when the context runs with debug enabled, which a normal run
      * does not. Every recovery decision - what triggered it, where it resumed, why it refused - was therefore
@@ -382,11 +383,11 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
      *
      * @param string $message Human-readable description of the recovery decision
      */
-    private function reportChromeRecovery(string $message): void
+    private function reportBrowserRecovery(string $message): void
     {
-        echo '[Chrome recovery] ' . $message . PHP_EOL;
+        echo '[Browser recovery] ' . $message . PHP_EOL;
         try {
-            $this->getWorkbench()->getLogger()->info('[Chrome recovery] ' . $message);
+            $this->getWorkbench()->getLogger()->info('[Browser recovery] ' . $message);
         } catch (\Throwable $ignored) {}
     }
 
@@ -394,7 +395,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
      * Prepares the environment before each test step by clearing XHR logs and installing the HTTP interceptor.
      *
      * Must never throw - any uncaught exception from a BeforeStep hook causes Behat to exit with code 255.
-     * If Chrome is lost while the step is being prepared, it is recovered here, before the step runs into
+     * If the browser is lost while the step is being prepared, it is recovered here, before the step runs into
      * the dead browser and ends the scenario.
      *
      * @BeforeStep
@@ -408,8 +409,8 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
         
         // Must run FIRST: every call below talks to the browser. Placed above the browser check because a
         // failed recovery can leave no UI5Browser behind, and returning first would switch off every later
-        // recovery attempt for the rest of the scenario. ensureChromeAlive() needs no browser.
-        $this->ensureChromeAlive();
+        // recovery attempt for the rest of the scenario. ensureBrowserAlive() needs no browser.
+        $this->ensureBrowserAlive();
 
         // A scenario that cannot continue after a recovery has nothing to prepare; the step fails with the
         // reason through getBrowser().
@@ -446,11 +447,11 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
                 ));
             } catch (\Throwable $ignored) {}
 
-            // Chrome lost AFTER ensureChromeAlive() passed - typically during the settle pause. Recovering here
+            // The browser was lost AFTER ensureBrowserAlive() passed - typically during the settle pause. Recovering here
             // resumes at the end of the previous step; without it the step runs into the dead browser, fails,
             // and Behat skips the rest of the scenario.
-            if ($this->requiresChromeRestart($e)) {
-                $this->recoverChromeInHook('Triggered while preparing a step. The scenario continues if its state can be restored.');
+            if ($this->requiresBrowserRestart($e)) {
+                $this->recoverBrowserInHook('Triggered while preparing a step. The scenario continues if its state can be restored.');
             }
         }
     }
@@ -458,10 +459,10 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
 
     /**
      * Ensures consistent state after each test step by waiting for UI5 operations, validating that no
-     * errors occurred, and recording the resume point a Chrome recovery would continue from.
+     * errors occurred, and recording the resume point a browser recovery would continue from.
      *
      * Must never throw — any uncaught exception from an AfterStep hook causes Behat to exit with code 255.
-     * Chrome hang and timeout errors are caught here and logged; Chrome recovery is attempted if needed.
+     * Browser hang and timeout errors are caught here and logged; browser recovery is attempted if needed.
      *
      * @AfterStep
      */
@@ -481,7 +482,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
             $this->getBrowser()->handleStepWaitOperations(true);
             $this->getBrowser()->getErrorDetector()->assertNoErrors();
 
-            // Recorded right after the step settled and BEFORE the cosmetic calls below: a Chrome lost during
+            // Recorded right after the step settled and BEFORE the cosmetic calls below: a browser lost during
             // the timing overlay or the settle pause must not also cost the scenario its resume point.
             $this->recordResumePoint($scope);
             $resumePointRecorded = true;
@@ -511,19 +512,19 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
                 ));
             } catch (\Throwable $ignored) {}
 
-            if ($this->requiresChromeRestart($e)) {
-                $this->recoverChromeInHook('Triggered after a PASSED step while it was settling. The scenario continues if its state can be restored.');
+            if ($this->requiresBrowserRestart($e)) {
+                $this->recoverBrowserInHook('Triggered after a PASSED step while it was settling. The scenario continues if its state can be restored.');
             }
         }
     }
 
     /**
-     * Starts Chrome once per worker process, before the first scenario runs.
+     * Starts the browser once per worker process, before the first scenario runs.
      *
      * WHY THIS IS NO LONGER A FEATURE-BOUNDARY RESTART: the parallel coordinator dispatches exactly
      * ONE feature per worker process, so a process never crosses a feature boundary and the previous
      * restart branch was unreachable. Isolation between features is now carried by the process
-     * boundary itself - every feature gets a fresh process, a fresh Chrome and a freshly reaped
+     * boundary itself - every feature gets a fresh process, a fresh browser and a freshly reaped
      * profile dir - which is stronger than an in-process restart ever was.
      *
      * Must never throw - any uncaught exception from a BeforeScenario hook causes Behat to exit
@@ -537,17 +538,17 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
             return;
         }
         // WHY BEFORE THE FEATURE-BOUNDARY CHECK: the early return below skips every scenario that
-        // belongs to the current feature - including all examples of a Scenario Outline. A Chrome
+        // belongs to the current feature - including all examples of a Scenario Outline. A browser
         // that died inside such a feature would therefore stay dead until something crashed into
         // it. The probe is a cheap loopback call, so paying it per scenario is affordable.
-        $this->ensureChromeAliveAtScenarioBoundary();
+        $this->ensureBrowserAliveAtScenarioBoundary();
 
         $manager = BrowserManagerFactory::getInstance();
         if (!$manager->hasActiveSession()) {
             try {
                 $manager->start();
             } catch (\Throwable $e) {
-                $this->handleChromeStartFailure($scope->getFeature()->getTitle(), $e);
+                $this->handleBrowserStartFailure($scope->getFeature()->getTitle(), $e);
             }
         }
 
@@ -564,10 +565,10 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
     }
 
     /**
-     * Revives Chrome at the end of every scenario, at both ends of a scenario.
+     * Revives the browser at the end of every scenario, at both ends of a scenario.
      *
      * WHY THIS EXISTS: Mink resets/stops its sessions from its OWN event listener at the scenario
-     * boundary, which is code this context does not own and cannot guard. If Chrome died during the
+     * boundary, which is code this context does not own and cannot guard. If the browser died during the
      * scenario, that reset opens a CDP socket to a process that is gone, the socket exception escapes
      * every try/catch we have, and Behat dies with exit code 255 - taking the whole lane and its DB
      * recording with it. This is exactly how lane 3 was lost between two Scenario Outline examples.
@@ -581,7 +582,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
      *
      * @AfterScenario
      */
-    public function ensureChromeAliveAtScenarioBoundary(): void
+    public function ensureBrowserAliveAtScenarioBoundary(): void
     {
         try {
             $manager = BrowserManagerFactory::getInstance();
@@ -589,17 +590,17 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
                 return;
             }
 
-            $this->logDebug('Chrome is gone at the scenario boundary - restarting it at both ends of a scenario.');
+            $this->logDebug('The browser is gone at the scenario boundary - restarting it at both ends of a scenario.');
             $manager->restart();
 
             // Force the stale session out of its started state so Mink's own reset talks to the NEW
             // browser instead of reusing a dead socket.
             $this->reconnectSession();
         } catch (\Throwable $e) {
-            $this->logDebug('ensureChromeAliveAfterScenario failed: ' . $e->getMessage());
+            $this->logDebug('ensureBrowserAliveAtScenarioBoundary failed: ' . $e->getMessage());
             try {
                 $this->getWorkbench()->getLogger()->logException(new RuntimeException(
-                    'Chrome could not be revived at the scenario boundary: ' . $e->getMessage(),
+                    'The browser could not be revived at the scenario boundary: ' . $e->getMessage(),
                     null,
                     $e
                 ));
@@ -608,7 +609,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
     }
 
     /**
-     * Reclaims Chrome and records the failure when it could not be started for this worker process.
+     * Reclaims the browser and records the failure when it could not be started for this worker process.
      *
      * WHY IT DOES NOT RE-THROW: an exception escaping a BeforeScenario hook kills Behat with exit
      * code 255, discarding the per-scenario results the run exists to produce. The steps fail on
@@ -623,7 +624,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
      * WHY STOP COMES BEFORE LOGGING: the logger writes to the database and can itself throw while
      * the DB is under pressure, so the browser must be reclaimed before anything DB-backed runs.
      */
-    private function handleChromeStartFailure(string $featureTitle, \Throwable $e): void
+    private function handleBrowserStartFailure(string $featureTitle, \Throwable $e): void
     {
         try {
             BrowserManagerFactory::getInstance()->stop();
@@ -633,7 +634,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
 
         try {
             $this->getWorkbench()->getLogger()->logException(new RuntimeException(
-                'Chrome could not be started for feature "' . $featureTitle . '": ' . $e->getMessage(),
+                'The browser could not be started for feature "' . $featureTitle . '": ' . $e->getMessage(),
                 null,
                 $e
             ));
@@ -696,7 +697,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
     {
         $this->forgetRecoveryState();
         
-        // Persist login parameters so recoverChrome() can replay them.
+        // Persist login parameters so recoverBrowser() can replay them.
         $this->lastLoginUrl = $url;
         $this->lastLoginLocale = $userLocale;
         
@@ -715,8 +716,8 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
         $passwordFieldCaption = $loginFields['_password_field'];
         unset($loginFields['_password_field']);
 
-        // Cache the resolved, browser-only login data so recoverChrome() can replay just the
-        // form fill on the fresh Chrome without calling setupUser() (and thus the DB) again.
+        // Cache the resolved, browser-only login data so recoverBrowser() can replay just the
+        // form fill on the fresh browser without calling setupUser() (and thus the DB) again.
         $this->lastLoginFields = $loginFields;
         $this->lastLoginTabCaption = $tabCaption;
         $this->lastLoginButtonCaption = $btnCaption;
@@ -732,11 +733,11 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
 
     /**
      * Replays the browser-side login: visits the page, opens the authenticator tab, fills the
-     * form and submits it. This is the only work a fresh Chrome actually needs to log back in —
+     * form and submits it. This is the only work a fresh browser actually needs to log back in —
      * the DB user/roles/locale setup and the process-side authentication done by setupUser() are
      * already in effect for the whole scenario and must NOT be repeated.
      *
-     * Separated out from iLogInToPage() so recoverChrome() can call it directly with the values
+     * Separated out from iLogInToPage() so recoverBrowser() can call it directly with the values
      * cached on the first login, avoiding the USER_AUTHENTICATOR optimistic-lock conflict that a
      * second setupUser() call would cause.
      *
@@ -3511,7 +3512,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
         // Role reset is housekeeping and runs against a database that may be exactly what is broken.
         // An exception escaping a destructor is fatal during shutdown, and it would also skip the
         // workbench stop below - leaking connections and losing the orderly close-out over a cleanup
-        // detail. Same reasoning as the Chrome reaper: reclaim first, never propagate.
+        // detail. Same reasoning as the browser reaper: reclaim first, never propagate.
         try {
             UI5Browser::resetUser($this->workbench);
         } catch (\Throwable $e) {
@@ -3529,7 +3530,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
     {
         // Only steps are refused: a recovery logs in and navigates through this same method, and refusing it there
         // would make every recovery of an already stopped scenario fail halfway.
-        if ($this->unrestorableStateReason !== null && ! $this->chromeRecoveryInProgress) {
+        if ($this->unrestorableStateReason !== null && ! $this->browserRecoveryInProgress) {
             throw new RuntimeException($this->unrestorableStateReason);
         }
         if ($this->browser === null) {
@@ -3816,9 +3817,9 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
             $this->captureScreenshot();
         });
 
-        // Bridges Chrome recovery from deep node classes back to the context.
-        $this->getBrowser()->setChromeRecoveryFn(function (string $targetPageAlias): void {
-            $this->recoverChrome($targetPageAlias);
+        // Bridges browser recovery from deep node classes back to the context.
+        $this->getBrowser()->setBrowserRecoveryFn(function (string $targetPageAlias): void {
+            $this->recoverBrowser($targetPageAlias);
         });
 
         // Restore the roles of the current scenario onto the new browser instance. NULL means no
@@ -3839,8 +3840,8 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
     }
 
     /**
-     * Overrides Mink's visitPath to add retry logic for transient Chrome WebSocket
-     * disconnections that can occur when the server is slow or Chrome's render
+     * Overrides Mink's visitPath to add retry logic for transient browser WebSocket
+     * disconnections that can occur when the server is slow or the browser's render
      * process is under heavy load during page navigation.
      *
      * Any caller within the framework automatically benefits from this retry
@@ -3906,13 +3907,13 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
                 // WHY: a CDP error here has two distinct causes needing different handling and the
                 // browser process is the only reliable way to tell them apart.
                 //
-                // Chrome is GONE: every retry would hit the same dead socket, so the process must be
-                // restarted first. ensureChromeAlive() does that (and replays the login when one
+                // The browser is GONE: every retry would hit the same dead socket, so the process must be
+                // restarted first. ensureBrowserAlive() does that (and replays the login when one
                 // already happened) and never throws, so calling it here is safe. It returns the reason
                 // a restart failed (null on success), which is recorded so the failing step's error
                 // message names the real cause instead of an unexplained "restart requested".
                 //
-                // Chrome is ALIVE: the process still answers /json/version and the page may even have
+                // The browser is ALIVE: the process still answers /json/version and the page may even have
                 // loaded already - what broke is THIS session's WebSocket to it. Retrying over that
                 // stale socket fails identically on every attempt and produces the misleading
                 // "Cannot open path ... after N attempts" for a page that is visibly open in the
@@ -3922,10 +3923,10 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
                 // reattach that never worked is the single most useful fact when triaging this error.
                 if (BrowserManagerFactory::getInstance()->isAlive()) {
                     $reattached = $this->reconnectSession();
-                    $recoveryLog[] = 'attempt ' . $attempt . ': Chrome alive, session reattach '
+                    $recoveryLog[] = 'attempt ' . $attempt . ': browser alive, session reattach '
                         . ($reattached ? 'succeeded' : 'FAILED');
-                    if ($reattached && $this->lastLoginUrl !== null && !$this->chromeRecoveryInProgress) {
-                        $this->chromeRecoveryInProgress = true;
+                    if ($reattached && $this->lastLoginUrl !== null && !$this->browserRecoveryInProgress) {
+                        $this->browserRecoveryInProgress = true;
                         try {
                             $this->replayBrowserLogin();
                             $recoveryLog[] = 'browser login replay succeeded';
@@ -3939,15 +3940,15 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
                                 $this->browser
                             );
                         } finally {
-                            $this->chromeRecoveryInProgress = false;
+                            $this->browserRecoveryInProgress = false;
                         }
                     }
                 } else {
-                    // ensureChromeAlive() returns the real reason a restart failed (null on success), so the
+                    // ensureBrowserAlive() returns the real reason a restart failed (null on success), so the
                     // failing step's "Recovery: ..." line names the actual cause instead of the old, useless
-                    // "restart requested" that hid whether Chrome ever came back.
-                    $restartReason = $this->ensureChromeAlive();
-                    $recoveryLog[] = 'attempt ' . $attempt . ': Chrome not reachable, '
+                    // "restart requested" that hid whether the browser ever came back.
+                    $restartReason = $this->ensureBrowserAlive();
+                    $recoveryLog[] = 'attempt ' . $attempt . ': browser not reachable, '
                         . ($restartReason === null ? 'restart succeeded' : 'restart FAILED: ' . $restartReason);
                 }
                 // CDP transient — give a still-alive-but-slow browser time to settle, then retry.
@@ -3957,13 +3958,13 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
     }
 
     /**
-     * Reattaches the Mink session to the Chrome process that is already running.
+     * Reattaches the Mink session to the browser process that is already running.
      *
-     * Use this when Chrome itself is healthy but this session's CDP/WebSocket connection
+     * Use this when the browser itself is healthy but this session's CDP/WebSocket connection
      * broke: the driver is forced out of its started state and reconnected, so the next
      * driver call opens a fresh socket instead of reusing the dead one. The driver creates
      * a new isolated browser context on start, so callers must replay a known login before
-     * using this session as authenticated, even when the Chrome process is unchanged.
+     * using this session as authenticated, even when the browser process is unchanged.
      *
      * Deliberately not Session::restart(): that calls stop() and start() unguarded, and on a
      * broken socket the stop() throws - so start() never runs and the session stays dead. Here
@@ -4004,18 +4005,18 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
         } catch (\Throwable $e) {
             $this->logDebug('Session reattached, but closing the tabs left behind failed: ' . $e->getMessage());
         }
-        $this->logDebug('Mink session reattached to the running Chrome after a lost CDP connection.');
+        $this->logDebug('Mink session reattached to the running browser after a lost CDP connection.');
         return true;
     }
 
     /**
-     * Returns the target IDs of Chrome's open page tabs.
+     * Returns the target IDs of the browser's open page tabs.
      *
      * WHY IT FILTERS ON TYPE: /json/list also reports service workers, iframes and extension
      * targets. Closing one of those would break the browser in ways that look nothing like a tab
      * leak, so only real pages are ever considered.
      *
-     * WHY AN EMPTY RESULT IS NOT AN ERROR: getTabList() returns an empty array both when Chrome
+     * WHY AN EMPTY RESULT IS NOT AN ERROR: getTabList() returns an empty array both when the browser
      * has no tabs and when the endpoint could not be reached at all. Callers here treat "no known
      * tabs" as "nothing to clean up", which is the safe reading of either case.
      *
@@ -4044,11 +4045,11 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
      * WHY THE "NEW TAB APPEARED" GUARD: the driver is expected to open a fresh tab on start(), and
      * only then are the tabs from the snapshot certainly orphaned. If no new tab shows up, the
      * driver attached to an EXISTING one - closing anything from the snapshot would then close the
-     * tab the session is using at that very moment. Verifying the assumption against Chrome's own
+     * tab the session is using at that very moment. Verifying the assumption against the browser's own
      * tab list instead of trusting driver behaviour keeps this cleanup from becoming a new failure
      * mode when the pinned driver version changes.
      *
-     * WHY IT MATTERS: reconnects happen repeatedly over a long lane, and Chrome memory pressure is
+     * WHY IT MATTERS: reconnects happen repeatedly over a long lane, and browser memory pressure is
      * the known root cause of unrecoverable lanes. One leaked tab per reconnect is exactly the kind
      * of slow leak that only shows up hours into a parallel run.
      *
@@ -4089,7 +4090,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
     }
 
     /**
-     * Records where a recovered Chrome has to continue if it is lost after this step.
+     * Records where a recovered browser has to continue if it is lost after this step.
      *
      * WHY AT THE END OF A PASSED STEP: that is the state the next step expects to start from.
      *
@@ -4114,11 +4115,11 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
         $stepLabel = 'line ' . $step->getLine() . ': ' . $step->getKeyword() . ' ' . $step->getText();
 
         if ($this->recoveredRouteUrl !== null && $url !== $this->recoveredRouteUrl && $this->unrestorableStateReason === null) {
-            $this->unrestorableStateReason = 'Chrome was lost earlier and the scenario was resumed in the view "'
+            $this->unrestorableStateReason = 'The browser was lost earlier and the scenario was resumed in the view "'
                 . $this->recoveredRouteUrl . '". Step ' . $stepLabel . ' has now left that view, but the state these steps '
                 . 'had built in the views below it was lost in the recovery: ' . implode('; ', $this->lostEarlierViewState)
                 . '. Running the remaining steps on a different state could hide real failures, so the scenario stops here.';
-            $this->reportChromeRecovery($this->unrestorableStateReason);
+            $this->reportBrowserRecovery($this->unrestorableStateReason);
         }
 
         if ($this->resumeBrowser?->get() !== $browser) {
@@ -4138,7 +4139,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
     }
 
     /**
-     * Tells whether the step that just passed is marked as safe to resume after a Chrome recovery.
+     * Tells whether the step that just passed is marked as safe to resume after a browser recovery.
      *
      * WHY THE DEFINITION'S REFLECTION: the attribute sits on the step method; Behat exposes the matched method
      * through the executed step's definition, so no list of step names has to be kept in sync by hand.
@@ -4160,9 +4161,9 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
     }
 
     /**
-     * Brings a recovered, logged-in Chrome back to where the scenario stopped - or records why it cannot.
+     * Brings a recovered, logged-in browser back to where the scenario stopped - or records why it cannot.
      *
-     * WHY A REFUSAL IS NOT A RECOVERY FAILURE: Chrome is back and logged in, which the next scenario needs anyway.
+     * WHY A REFUSAL IS NOT A RECOVERY FAILURE: the browser is back and logged in, which the next scenario needs anyway.
      * A refusal only stops THIS scenario; getBrowser() fails the next step with the reason.
      *
      * WHY ONLY THE CURRENT VIEW BLOCKS: see $blockersInEarlierViews. Lost state of views below is recorded and
@@ -4177,8 +4178,8 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
     private function resumeScenarioAfterRecovery(): void
     {
         if ($this->unrestorableStateReason !== null) {
-            // A new Chrome does not bring back state that was already lost before this recovery.
-            $this->reportChromeRecovery('Not resuming - the scenario had already been stopped before this recovery.');
+            // A new browser does not bring back state that was already lost before this recovery.
+            $this->reportBrowserRecovery('Not resuming - the scenario had already been stopped before this recovery.');
             return;
         }
 
@@ -4226,7 +4227,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
             $reason = null;
         } finally {
             if ($reason === null) {
-                $this->reportChromeRecovery(
+                $this->reportBrowserRecovery(
                     'Resumed the scenario at ' . $this->resumeUrl
                     . ($this->lostEarlierViewState === []
                         ? ''
@@ -4234,25 +4235,25 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
                         . implode('; ', $this->lostEarlierViewState))
                 );
             } else {
-                $this->unrestorableStateReason = 'Chrome was lost and has been restarted and logged in again, but this scenario cannot continue: '
+                $this->unrestorableStateReason = 'The browser was lost and has been restarted and logged in again, but this scenario cannot continue: '
                     . $reason . ' Running the remaining steps on a different state could hide real failures, so the scenario stops here.';
-                $this->reportChromeRecovery($this->unrestorableStateReason);
+                $this->reportBrowserRecovery($this->unrestorableStateReason);
             }
         }
     }
 
     /**
-     * Forgets everything a Chrome recovery decided about this scenario's state.
+     * Forgets everything a browser recovery decided about this scenario's state.
      *
      * WHY: an explicit login or page visit builds the scenario's state anew, so neither a stopped scenario nor the
      * lost state of views below a resumed dialog matters from there on.
      *
-     * WHY NOT DURING A RECOVERY: recoverChrome() logs in and visits pages through the same step methods. Clearing
+     * WHY NOT DURING A RECOVERY: recoverBrowser() logs in and visits pages through the same step methods. Clearing
      * there would erase what a previous recovery lost, and a second recovery would resume as if nothing was lost.
      */
     private function forgetRecoveryState(): void
     {
-        if ($this->chromeRecoveryInProgress) {
+        if ($this->browserRecoveryInProgress) {
             return;
         }
         $this->unrestorableStateReason = null;
@@ -4261,10 +4262,10 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
     }
 
     /**
-     * Recovers from a lost, hung or closed Chrome process and brings the scenario back to where it stopped.
+     * Recovers from a lost, hung or closed browser process and brings the scenario back to where it stopped.
      *
      *  1. Restarts the browser only when its process is lost; a lost page needs only a session reattach.
-     *  2. Reattaches the Mink session to the new Chrome and fails loudly if that is not possible.
+     *  2. Reattaches the Mink session to the new browser and fails loudly if that is not possible.
      *  3. Discards the UI5Browser of the dead page, so the next visit behaves like a first visit.
      *  4. Re-authenticates the browser with the login form values cached by iLogInToPage().
      *  5. Opens the page the caller asked for, or resumes the scenario at the end of its last passed step.
@@ -4273,8 +4274,8 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
      * page back. The step hooks and a hung substep continue a scenario whose state was built by earlier
      * steps, so they must get that state back - or the scenario must be stopped (resumeScenarioAfterRecovery()).
      *
-     * WHY THE STALE BROWSER IS DISCARDED: it belongs to a page of the Chrome that was just killed. Keeping it
-     * made visitPath() run its pre-navigation UI5 wait on the blank tab of the new Chrome, which can never
+     * WHY THE STALE BROWSER IS DISCARDED: it belongs to a page of the browser that was just killed. Keeping it
+     * made visitPath() run its pre-navigation UI5 wait on the blank tab of the new browser, which can never
      * report "not busy", so the login visit timed out after 30 s.
      *
      * WHY A FAILED REATTACH ABORTS: continuing on a session bound to the dead process only produces socket
@@ -4283,38 +4284,37 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
      * WHY LOGIN ALSO FOLLOWS A LIVE-PROCESS REATTACH: the driver starts a new isolated context without
      * the old context's authentication cookies. Browser liveness does not imply session authentication.
      *
+     * Remote recovery reattaches and logs in again; restarting the container remains operator-owned.
+     *
      * @param string $targetPageAlias Alias of a page to open after recovery, or an empty string to resume
      *                                the scenario at the end of its last passed step
      * @throws \Throwable If no login parameters are stored, a recovery is already running, or a recovery step fails
-    * Remote recovery reattaches and logs in again; restarting the container remains operator-owned.
      */
-    public function recoverChrome(string $targetPageAlias): void
+    public function recoverBrowser(string $targetPageAlias): void
     {
         if ($this->lastLoginUrl === null) {
             throw new RuntimeException(
-                'Cannot recover Chrome: no login parameters stored. '
+                'Cannot recover browser: no login parameters stored. '
                 . 'Ensure iLogInToPage() was called before the test started.'
             );
         }
 
-        if ($this->chromeRecoveryInProgress) {
+        if ($this->browserRecoveryInProgress) {
             throw new RuntimeException(
-                'Chrome recovery was requested while another recovery is still running - Chrome was lost again '
+                'Browser recovery was requested while another recovery is still running - the browser was lost again '
                 . 'during recovery. No nested restart is started; the running recovery fails instead.'
             );
         }
-        $this->chromeRecoveryInProgress = true;
+        $this->browserRecoveryInProgress = true;
         try {
             $manager = BrowserManagerFactory::getInstance();
             $browserAlive = $manager->isAlive();
 
-            // Report the selected recovery before changing the browser or session.
-            $this->reportChromeRecovery(
-                ($manager instanceof RemoteChromeManager
-                    ? 'Remote Chrome session was lost - reattaching and logging in again. Target: '
-                    : ($browserAlive
-                        ? 'Chrome page was lost - reattaching and logging in again. Target: '
-                        : 'Chrome was lost - restarting it and logging in again. Target: '))
+            // Report the selected recovery before changing the browser or session. The wording depends on the
+            // capability, not on a concrete manager class: only a manager that owns the browser process can
+            // restart it; any other manager can only reattach to the browser it was given.
+            $this->reportBrowserRecovery(
+                self::describeRecoveryAction($manager, $browserAlive)
                 . ($targetPageAlias !== ''
                     ? 'page "' . $targetPageAlias . '" (requested by the caller)'
                     : 'resume point ' . ($this->resumeUrl ?? '(unknown)'))
@@ -4330,7 +4330,7 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
 
             if (! $this->reconnectSession()) {
                 throw new RuntimeException(
-                    'Chrome recovery completed, but the Mink session could not be attached to it. '
+                    'Browser recovery completed, but the Mink session could not be attached to it. '
                     . 'See the debug line "Could not reattach the Mink session" for the driver error.'
                 );
             }
@@ -4343,8 +4343,36 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
                 $this->resumeScenarioAfterRecovery();
             }
         } finally {
-            $this->chromeRecoveryInProgress = false;
+            $this->browserRecoveryInProgress = false;
         }
+    }
+
+    /**
+     * Returns the first part of the recovery report: what was lost, which browser, and what recovery does about it.
+     *
+     * WHY BY CAPABILITY AND NOT BY CLASS: the message used to be chosen by checking for one concrete manager class,
+     * which tied this browser-neutral context to one concrete manager and gave every other browser that cannot
+     * be restarted from here the local "restarting it" message. What the message really depends on is whether
+     * the manager owns the browser process (OwnsBrowserProcessInterface): only then can a dead browser be
+     * restarted; otherwise the session can only be reattached. The browser itself is named by the manager's
+     * describe(), so no browser product appears here.
+     *
+     * WHY STATIC AND PURE: it reads nothing of the context, so it can be tested with a manager double alone,
+     * without a browser, a Mink session or a scenario.
+     *
+     * @param BrowserManagerInterface $manager      The process-wide browser manager doing the recovery
+     * @param bool                    $browserAlive Whether the browser process still answers
+     * @return string Message prefix ending in "Target: ", completed by the caller with the recovery target
+     */
+    private static function describeRecoveryAction(BrowserManagerInterface $manager, bool $browserAlive): string
+    {
+        $browser = ' (' . $manager->describe() . ')';
+        if (! $manager instanceof OwnsBrowserProcessInterface) {
+            return 'The browser session was lost' . $browser . ' - reattaching and logging in again. Target: ';
+        }
+        return $browserAlive
+            ? 'The browser page was lost' . $browser . ' - reattaching and logging in again. Target: '
+            : 'The browser was lost' . $browser . ' - restarting it and logging in again. Target: ';
     }
 
     /**
@@ -4365,12 +4393,12 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
     }
 
     /**
-     * Makes sure a usable Chrome exists BEFORE the next step runs, restarting and re-authenticating it if the
+     * Makes sure a usable browser exists BEFORE the next step runs, restarting and re-authenticating it if the
      * current one is gone.
      *
      * WHY PROACTIVE INSTEAD OF REACTIVE: a dead browser used to be noticed only when some call crashed into it.
      * Mink manages its sessions with its OWN hooks, and a socket exception thrown there escapes every guard this
-     * context owns - Behat then dies with exit code 255. Probing liveness before the step replaces a dead Chrome
+     * context owns - Behat then dies with exit code 255. Probing liveness before the step replaces a dead browser
      * while we are still inside code we control.
      *
      * WHY IT MUST NEVER THROW: it runs from the BeforeStep hook, where an uncaught exception kills the Behat
@@ -4384,17 +4412,17 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
      * after a failed restart (stop() nulls it, start() only restores it on success). Returning null on a null
      * port therefore used to make every recovery attempt after a failed restart a silent no-op that was then
      * reported as "restart succeeded". hasStartBeenAttempted() distinguishes the two: only a genuine
-     * never-started manager returns early; a lost/failed-restart Chrome falls through to the restart path.
+     * never-started manager returns early; a lost/failed-restart browser falls through to the restart path.
      *
-     * @return string|null Null when Chrome is alive or was revived, a short human-readable reason when recovery failed
+     * @return string|null Null when the browser is alive or was revived, a short human-readable reason when recovery failed
      */
-    private function ensureChromeAlive(): ?string
+    private function ensureBrowserAlive(): ?string
     {
         try {
             $manager = BrowserManagerFactory::getInstance();
 
-            // Only a manager that never launched Chrome in this process has nothing to revive. A null port with
-            // a start already attempted means Chrome is down (typically a failed restart) - fall through and
+            // Only a manager that never launched a browser in this process has nothing to revive. A null port with
+            // a start already attempted means the browser is down (typically a failed restart) - fall through and
             // restart it, do not mistake it for "never started".
             if (! $manager->hasStartBeenAttempted()) {
                 return null;
@@ -4405,23 +4433,23 @@ class UI5BrowserContext extends BehatFormatterContext implements Context
             }
 
             if ($this->lastLoginUrl === null) {
-                $this->reportChromeRecovery('Triggered before a step, before any login - restarting Chrome only, there is no state to restore.');
+                $this->reportBrowserRecovery('Triggered before a step, before any login - restarting the browser only, there is no state to restore.');
                 BrowserManagerFactory::getInstance()->restart();
-                // reconnectSession() returns false when Chrome came back but the session could not be reattached;
+                // reconnectSession() returns false when the browser came back but the session could not be reattached;
                 // reporting null there would be the same false "restart succeeded" this fix exists to remove.
                 if (! $this->reconnectSession()) {
-                    return 'Chrome restarted but the session could not be reattached';
+                    return 'The browser restarted but the session could not be reattached';
                 }
                 return null;
             }
 
-            return $this->recoverChromeInHook('Triggered before a step. The scenario continues if its state can be restored.');
+            return $this->recoverBrowserInHook('Triggered before a step. The scenario continues if its state can be restored.');
 
         } catch (\Throwable $e) {
-            $this->reportChromeRecovery('FAILED before a step: ' . $e->getMessage());
+            $this->reportBrowserRecovery('FAILED before a step: ' . $e->getMessage());
             try {
                 $this->getWorkbench()->getLogger()->logException(new RuntimeException(
-                    'Chrome could not be revived before the step: ' . $e->getMessage(),
+                    'The browser could not be revived before the step: ' . $e->getMessage(),
                     null,
                     $e
                 ));

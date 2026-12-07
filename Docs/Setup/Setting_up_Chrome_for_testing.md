@@ -35,8 +35,8 @@ new installation or migrate legacy settings, put both keys into
       "config": {
         "executable": "data\\axenox\\BDT\\GoogleChromePortable\\App\\Chrome-bin\\chrome.exe",
         "headless": true,
-        "port_band_interactive": "9201-9251",
-        "port_band_scheduled": "9252-9300"
+        "port_band_interactive": "9201-9250",
+        "port_band_scheduled": "9251-9300"
       }
     }
   }
@@ -51,8 +51,7 @@ new installation or migrate legacy settings, put both keys into
 - The port bands are the debugging-port windows for interactive runs (`RunTest`) and scheduled
   parallel runs (`RunParallel`). Keep them disjoint. A project's `bdt_parallel.yml` beside the base
   Behat config can override them with `port_band_interactive` and `port_band`, respectively.
-  Range endpoints are inclusive: the shipped bands `9201-9251` and `9251-9300` overlap at `9251`;
-  the installation example above deliberately starts the scheduled band at `9252`.
+  Range endpoints are inclusive: the shipped bands `9201-9250` and `9251-9300` share no port.
 - Relative executable paths are resolved from the installation working directory used for Behat.
 - **`BROWSER.DEFINITIONS` is replaced as a whole by a higher configuration layer, not merged entry by
   entry.** An installation that sets it must list every browser it uses, including the local one the
@@ -78,8 +77,8 @@ not RunParallel:
       "config": {
         "executable": "data\\axenox\\BDT\\GoogleChromePortable\\App\\Chrome-bin\\chrome.exe",
         "headless": true,
-        "port_band_interactive": "9201-9251",
-        "port_band_scheduled": "9252-9300"
+        "port_band_interactive": "9201-9250",
+        "port_band_scheduled": "9251-9300"
       }
     },
     "azure-chrome": {

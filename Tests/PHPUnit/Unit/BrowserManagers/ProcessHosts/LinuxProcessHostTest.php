@@ -108,4 +108,26 @@ class LinuxProcessHostTest extends TestCase
     {
         $this->assertSame($expected, LinuxProcessHost::parseProcessGroupId($stat));
     }
+
+    /**
+     * A setsid-launched Chrome leads its own group, so its whole tree is killed by group.
+     */
+    public function testBuildKillCommandKillsTheGroupOfAGroupLeader(): void
+    {
+        $pgid = LinuxProcessHost::parseProcessGroupId('4242 (chrome) S 1 4242 4242 0 -1 4194560');
+
+        $this->assertSame('kill -9 -- -4242 2>/dev/null', LinuxProcessHost::buildKillCommand(4242, $pgid));
+    }
+
+    /**
+     * A pid that is not its group's leader must not take its group down - the group may be a foreign
+     * PHP or queue process - so only the pid itself is killed.
+     */
+    public function testBuildKillCommandKillsOnlyThePidOfAGroupMember(): void
+    {
+        $pgid = LinuxProcessHost::parseProcessGroupId('4242 (chrome) S 1 777 777 0 -1 4194560');
+
+        $this->assertSame('kill -9 4242 2>/dev/null', LinuxProcessHost::buildKillCommand(4242, $pgid));
+        $this->assertSame('kill -9 4242 2>/dev/null', LinuxProcessHost::buildKillCommand(4242, null));
+    }
 }

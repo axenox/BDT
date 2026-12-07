@@ -8,6 +8,8 @@ use axenox\BDT\Behat\BrowserManagers\BrowserLaneLeaseInterface;
 use axenox\BDT\Behat\BrowserManagers\BrowserLaneSetInterface;
 use axenox\BDT\Behat\BrowserManagers\LocalChromeManager;
 use axenox\BDT\Behat\BrowserManagers\ProcessHosts\ProcessHostFactory;
+use axenox\BDT\Behat\Common\BdtConfig;
+use axenox\BDT\Behat\Common\ConfigSetting;
 use axenox\BDT\Behat\Common\RunLifecycle;
 use axenox\BDT\Tests\PHPUnit\Unit\BrowserManagers\RecordingProcessHost;
 use exface\Core\CommonLogic\AbstractAction;
@@ -84,7 +86,10 @@ class RunParallelLaneLifecycleTest extends TestCase
             '@phpunit',
             null,
             ['a.feature', 'b.feature'],
-            2
+            2,
+            // Resolved at run start in production; no feature starts here, so any valid value will do.
+            new ConfigSetting(1800.0, BdtConfig::PARALLEL_WORKER_TIMEOUT_SECONDS),
+            new ConfigSetting(600.0, BdtConfig::PARALLEL_WORKER_IDLE_TIMEOUT_SECONDS)
         );
 
         $this->assertSame(['reserve 1', 'release 1', 'reserve 2'], $laneSet->events);
@@ -296,7 +301,7 @@ class RecordingLaneLease implements BrowserLaneLeaseInterface
         if ($this->brokenFragment) {
             throw new RuntimeException('Simulated: lane config of lane ' . $this->lane . ' cannot be built');
         }
-        return new BrowserConfigFragment('http://127.0.0.1:1', null, 'phpunit', []);
+        return new BrowserConfigFragment(['CHROME_DEBUG_API' => ['chrome' => ['api_url' => 'http://127.0.0.1:1']]], null, 'phpunit', []);
     }
 
     public function getConfigFileKey(): string

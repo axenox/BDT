@@ -104,7 +104,7 @@ class UI5Browser
     // four lanes never trips it, yet far below the worker idle timeout so a wedged holder can never
     // be the reason a lane is declared hung.
     /** @var callable|null */
-    private $chromeRecoveryFn = null;
+    private $browserRecoveryFn = null;
 
     /**
      * Class UI5 puts on a tab header that did not fit into its tab strip and was moved into the overflow list.
@@ -652,7 +652,7 @@ JS
             // Pass the original throwable as `previous`. Interpolating it into the message
             // only preserves its text - the object is lost, and with it every downstream
             // decision that depends on the exception TYPE (timeout classification, CDP
-            // connection detection, Chrome recovery). Those all walk getPrevious().
+            // connection detection, browser recovery). Those all walk getPrevious().
             throw new RuntimeException(
                 sprintf(
                     'Wait operation failed (%s step): %s',
@@ -2802,7 +2802,7 @@ JS
     /**
      * Re-opens a UI5 route (the part of the URL after "#") on the page that is currently loaded.
      *
-     * WHY THIS EXISTS: Chrome recovery reloads the page a scenario was on, but a dialog or detail view
+     * WHY THIS EXISTS: browser recovery reloads the page a scenario was on, but a dialog or detail view
      * opened by a click lives only in the route fragment ("#/<pageAlias>.<dialogId>/<data>"). Loading the
      * ".html" page alone lands on the page behind the dialog, so the scenario could not continue.
      *
@@ -2945,37 +2945,43 @@ JS
     }
 
     /**
-     * Registers the Chrome recovery callback from UI5BrowserContext.
-     * Nodes deep in the tree (e.g. UI5ContainerNode) need to trigger a Chrome restart
+     * Registers the browser recovery callback from UI5BrowserContext.
+     * Nodes deep in the tree (e.g. UI5ContainerNode) need to trigger a browser restart
      * but have no direct reference to the context. This callback bridges that gap,
      * following the same pattern as setNavigator() and setScreenshotFn().
      * The callable receives the target page alias to navigate to after recovery.
+     *
+     * WHY "BROWSER" RECOVERY: whether recovery restarts a process BDT owns or only reattaches to a remote
+     * browser is decided by the selected browser manager, so nothing here may assume a particular browser.
      */
-    public function setChromeRecoveryFn(callable $fn): void
+    public function setBrowserRecoveryFn(callable $fn): void
     {
-        $this->chromeRecoveryFn = $fn;
+        $this->browserRecoveryFn = $fn;
     }
 
     /**
-     * Invokes the Chrome recovery callback registered via setChromeRecoveryFn().
-     * Called by UI5ContainerNode when a ChromeHangException is caught mid-iteration.
-     * The actual restart, re-login and navigation are performed by UI5BrowserContext::recoverChrome().
+     * Invokes the browser recovery callback registered via setBrowserRecoveryFn().
+     * Called by UI5ContainerNode and UI5AbstractNode when a BrowserHangException is caught mid-iteration.
+     * The actual restart or reattach, re-login and navigation are performed by UI5BrowserContext::recoverBrowser().
+     *
+     * WHY IT THROWS WITHOUT A CALLBACK: a node that caught a hang has no other way to get a live browser back;
+     * silently skipping recovery would let every later child fail against the dead one.
      *
      * @param string $targetPageAlias The container page to navigate to after recovery,
      *                                so the retry can find child DOM elements again.
      */
-    public function recoverChrome(string $targetPageAlias): void
+    public function recoverBrowser(string $targetPageAlias): void
     {
-        if ($this->chromeRecoveryFn === null) {
-            throw new RuntimeException('Chrome recovery callback not configured. Call setChromeRecoveryFn() first.');
+        if ($this->browserRecoveryFn === null) {
+            throw new RuntimeException('Browser recovery callback not configured. Call setBrowserRecoveryFn() first.');
         }
-        ($this->chromeRecoveryFn)($targetPageAlias);
+        ($this->browserRecoveryFn)($targetPageAlias);
     }
 
     /**
-     * Describes the focus stack in a form that survives a Chrome restart: node class and DOM id per entry.
+     * Describes the focus stack in a form that survives a browser restart: node class and DOM id per entry.
      *
-     * WHY: the focus stack holds PHP objects bound to DOM elements of one Chrome instance. After a recovery
+     * WHY: the focus stack holds PHP objects bound to DOM elements of one browser instance. After a recovery
      * those elements are gone, the stack is empty, and getFocusedNode() falls back to the whole page - a step
      * meant for a dialog could then match a same-named widget behind it and pass. Class and id are enough to
      * rebuild the same stack on the restored page.

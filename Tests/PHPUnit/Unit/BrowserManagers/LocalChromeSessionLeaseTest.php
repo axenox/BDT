@@ -114,7 +114,10 @@ class LocalChromeSessionLeaseTest extends TestCase
         $lease = $this->reserve($this->manager());
         $fragment = $lease->getConfigFragment();
 
-        $this->assertSame('http://127.0.0.1:' . $this->port, $fragment->getApiUrl());
+        $this->assertSame(
+            ['CHROME_DEBUG_API' => ['chrome' => ['api_url' => 'http://127.0.0.1:' . $this->port]]],
+            $fragment->getMinkSessions()
+        );
         $this->assertNull($fragment->getBaseUrl());
         $this->assertSame('local-chrome', $fragment->getBrowserName());
         $this->assertSame(['port' => $this->port, 'user_data_dir' => $this->profileDirRelative()], $fragment->getBrowserConfig());

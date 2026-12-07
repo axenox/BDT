@@ -89,8 +89,17 @@ Existing shared building blocks — use them instead of reimplementing:
 | Concern | Use |
 |---|---|
 | App alias `axenox.BDT` (every `getApp()` call) | `BDTApp::APP_ALIAS` |
-| App-config keys read by more than one class (`TEST_USER.*`, `PARALLEL.WORKER_TIMEOUT_SECONDS`) | `BdtConfig` constants |
-| Per-process wall-clock timeout (absent = 1800 s, `<= 0` = disabled) | `BdtConfig::resolveWorkerTimeout()` |
+| App-config keys read by more than one class (`TEST_USER.*`, `RUN.BEHAT_CONFIG`, timeout keys) | `BdtConfig` constants |
+| RunParallel per-feature wall-clock timeout `PARALLEL.WORKER_TIMEOUT_SECONDS` (absent = 1800 s, `<= 0` = disabled, non-number = `ConfigException`) | `BdtConfig::resolveWorkerTimeout()` |
+| RunParallel idle timeout `PARALLEL.WORKER_IDLE_TIMEOUT_SECONDS` (absent = 600 s, same value rule) | `BdtConfig::resolveWorkerIdleTimeout()` |
+| RunTest whole-run wall-clock timeout `RUN_TEST.TIMEOUT_SECONDS` (operator new key > operator legacy `PARALLEL.WORKER_TIMEOUT_SECONDS` > shipped; `<= 0` = disabled) | `BdtConfig::resolveRunTestTimeout()` |
+| A resolved config value together with the key it came from, its "use <new key>" hint | `ConfigSetting` (returned by every `BdtConfig::resolve*()`); resolve at run start, pass it on, never re-read |
+| Writing the legacy-key hints into the run log | `RunLifecycle::logLegacySettings()` |
+| "Did an operator set this key?" (installation/user scope, not the shipped default) | `BdtConfig::isSetByOperator()` |
+| Base `behat.yml` setting (operator `RUN.BEHAT_CONFIG` > operator legacy `PARALLEL.BEHAT_CONFIG` > shipped; non-string = error) | `BdtConfig::resolveBehatConfigSetting()`; the full resolution incl. `--behat_config` and root `behat.yml` is `RunScope::resolveBehatConfig()`, which takes that setting |
+| Naming a new app-config key (`RUN.*` both actions, `RUN_TEST.*` RunTest only, `PARALLEL.*` RunParallel only) | `BdtConfig` class docblock |
+| Real layered app config in a test (shipped + installation/user scope files), injecting it into a real workbench | `ScopedAppConfigFixtureTrait` (`loadScopedAppConfig()`, `injectScopedAppConfig()` - the only place allowed to reflect on `App::setConfig()`; tests only) |
+| RunParallel lane ceiling `PARALLEL.MAX_WORKERS` (absent = 4, `< 1` = error) | `BdtConfig::resolveMaxWorkers()` |
 | CLI option names of RunTest / RunParallel (`tags`, `feature`, `suite`, `behat_config`, `browser`) | `RunOptions` constants |
 | Reading an option from the task (trimmed, blank = absent) | `RunOptions::read()` |
 | Base config file name `behat.yml` | `BdtPaths::BEHAT_CONFIG_FILE_NAME` |
@@ -101,7 +110,8 @@ Existing shared building blocks — use them instead of reimplementing:
 | Every command allow-list (rerun console, feature-files console, queue `BEHAT_TASKS`): which commands and characters are allowed, bare vs. quoted | `ConsoleCommandPolicy` (`isAllowedByRerunConsole()`, `isAllowedByFeatureConsole()`, `isAllowedByQueue()`, `isBareValue()`; model copies pinned by `ConsoleAllowListTest`) |
 | Behat command line + shell quoting/validation of every interpolated value | `BehatCommandBuilder` |
 | Generated interactive / lane Behat config (extensions + YAML writer) | `GeneratedBehatConfig` (takes a `BrowserConfigFragment`, never a manager) |
-| What a generated config needs from the browser (Mink api_url, optional base_url, `browser` name + config) | `BrowserConfigFragment` (immutable; built by the browser manager) |
+| What a generated config needs from the browser (finished Mink `sessions` entry, optional base_url, `browser` name + config) | `BrowserConfigFragment` (immutable; built by the browser manager) |
+| Mink session entry of a Chrome browser (`CHROME_DEBUG_API` with the `chrome` driver node) | `ChromeMinkSessionTrait`'s private `buildMinkSessions()` - used only inside the two Chrome managers; everyone else (tests included) reads it from the fragment a manager returns |
 | Local browser fragment for a port + profile dir (interactive session and RunParallel lanes) | `LocalChromeManager`'s private `buildConfigFragment()` - reached through `reserveSession()` or a lane lease, never called directly |
 | Reserving ONE interactive browser session (port/profile or endpoint lock + attach), its config file key, its console line and its cleanup | `BrowserManagerInterface::reserveSession()` -> `BrowserLeaseInterface` (`getConfigFragment()`, `getConfigFileKey()`, `describe()`, idempotent `release()`) |
 | Everything browser-specific of ONE RunParallel run: up-front config check, banner value, startup sweeps, lane reservation, end-of-run cleanup (all lane browsers gone BEFORE any lane port is unlocked) | `SupportsParallelLanesInterface::validateForLanes()` / `openLaneSet()` -> `BrowserLaneSetInterface` (`describe()`, `sweepLeftovers()`, `reserveLane()`, `close()`); local: `LocalChromeLaneSet` |

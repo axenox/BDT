@@ -245,10 +245,10 @@
                                 ]
                             },
                             {
-                                "caption": "Chrome Info",
+                                "caption": "Browser Info",
                                 "widgets": [
                                     {
-                                        "attribute_alias": "run_feature__chrome_info",
+                                        "attribute_alias": "run_feature__browser_info",
                                         "widget_type": "InputJson",
                                         "disabled": true,
                                         "hide_caption": true,

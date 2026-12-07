@@ -229,7 +229,7 @@ class DatabaseFormatter implements Formatter, TestRunObserverInterface
             BrowserManagerFactory::initInstance($workbench, new UxonObject($browserConfig), $browserManager, $browserName);
             // Announce the resolved run configuration up front so this process's log opens with a
             // clear expectation: which mode it runs in (attach-mode worker vs. single process),
-            // whether its Chrome will be visible or headless, and whether a debugger is attached.
+            // whether its browser will be visible or headless, and whether a debugger is attached.
             // Purely informational - it changes no behaviour. Mirrors the coordinator's banner so a
             // parallel worker's own lane log is self-explanatory too.
             $this->logStartupBanner(!empty($runUid));
@@ -422,7 +422,7 @@ class DatabaseFormatter implements Formatter, TestRunObserverInterface
             $ds = $this->featureDataSheet->extractSystemColumns();
             $ds->setCellValue('finished_on', 0, DateTimeDataType::now());
             $ds->setCellValue('duration_ms', 0, $this->microtime() - $this->featureStart);
-            $ds->setCellValue('chrome_info', 0, $this->buildChromeInfo());
+            $ds->setCellValue('browser_info', 0, $this->buildBrowserInfo());
             $ds->dataUpdate();
         }
         catch(\Throwable $e){
@@ -1226,7 +1226,7 @@ class DatabaseFormatter implements Formatter, TestRunObserverInterface
     /**
      * Defensive fallback for the "no open scenario" case: a run_step row requires a
      * run_scenario FK, so it can only be written while a scenario is open. logError() can be
-     * called before any scenario exists — most importantly when Chrome fails to start inside
+     * called before any scenario exists — most importantly when the browser fails to start inside
      * the very first BeforeScenario hook, before onBeforeScenario() created the scenario
      * record. In that case we must not dereference a null scenarioDataSheet: doing so would
      * crash here, hide the real cause, and leave the run looking like an unexplained stop.
@@ -1349,17 +1349,21 @@ class DatabaseFormatter implements Formatter, TestRunObserverInterface
     }
 
     /**
-     * Builds a JSON string with metadata about every Chrome instance that ran during
-     * the current feature.
+     * Builds a JSON string with metadata about every browser start during the current feature.
+     *
+     * WHY "BROWSER" INFO: the column (bdt_run_feature.browser_info, formerly chrome_info) records whatever
+     * browser the selected manager drove - local, remote or any other kind - so neither the column nor this
+     * method may name a browser product. Which named browser it was is part of each entry (added by
+     * AbstractBrowserManager::start()).
      *
      * Reads the browser manager's start history, which accumulates one entry per start()
      * call since the last clearStartHistory(). A feature with no crash will have a
      * single entry; a feature with one crash recovery will have two entries.
      *
      * @param array $extra Additional key-value pairs merged into each entry (rarely needed).
-     * @return string JSON-encoded array of chrome start records.
+     * @return string JSON-encoded array of browser start records.
      */
-    private function buildChromeInfo(array $extra = []): string
+    private function buildBrowserInfo(array $extra = []): string
     {
         $history = BrowserManagerFactory::getInstance()->getStartHistory();
         if (!empty($extra)) {
@@ -1424,12 +1428,12 @@ class DatabaseFormatter implements Formatter, TestRunObserverInterface
 
     /**
      * Builds and logs the startup banner that sets the expectation for THIS Behat process before any
-     * feature runs: which mode it is in, whether its Chrome will be visible or headless, and whether a
+     * feature runs: which mode it is in, whether its browser will be visible or headless, and whether a
      * debugger is attached.
      *
      * Why here and not only in the coordinator: the coordinator's banner covers the fleet as a whole,
      * but each parallel worker is a separate process writing its OWN lane log - without a per-process
-     * banner, a lane log gives no hint about that worker's Chrome visibility or debugger state. The
+     * banner, a lane log gives no hint about that worker's browser visibility or debugger state. The
      * same method also serves the non-parallel single-process run (`vendor\bin\behat` directly), so a
      * developer running one feature locally gets the same "visible or headless?" answer up front.
      *
@@ -1452,7 +1456,7 @@ class DatabaseFormatter implements Formatter, TestRunObserverInterface
             $lines = [
                 '===== BDT run configuration =====',
                 'Mode:     ' . $modeLine,
-                'Chrome:   ' . $managerDescription,
+                'Browser:  ' . $managerDescription,
             ];
             if ($debuggerActive) {
                 $lines[] = 'Debugger: attached';
