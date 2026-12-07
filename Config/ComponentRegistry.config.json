@@ -1,6 +1,14 @@
 {
   "bdt_run": {
     "name": "BDT test run",
+    "model": {
+      "objects": {
+        "axenox.BDT.run": "Recorded test runs and execution status, not test definitions",
+        "axenox.BDT.run_feature": "Feature results belonging to a test run",
+        "axenox.BDT.run_scenario": "Scenario results belonging to a test run",
+        "axenox.BDT.run_step": "Step results belonging to a test run"
+      }
+    },
     "uxon_properties": [],
     "selector": {
       "class": "\\axenox\\BDT\\Common\\Selectors\\BdtRunSelector",
@@ -12,6 +20,11 @@
   },
   "bdt_feature": {
     "name": "BDT feature",
+    "model": {
+      "objects": {
+        "axenox.BDT.BEHAT_FEATURE": "File-backed Gherkin feature definitions"
+      }
+    },
     "uxon_properties": [],
     "selector": {
       "class": "\\axenox\\BDT\\Common\\Selectors\\BdtFeatureSelector",
